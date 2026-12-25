@@ -11,6 +11,11 @@ dependencies = [
 dev = [
     "ruff>=0.17.8",
 ]
+audio = [
+    "librosa>=1.0.1",
+    "matplotlib>=3.11.2",
+    "soundfile>=0.14.0",
+]
 
 [tool.ruff.lint]
 select = ["E9", "F"]  # real errors only: syntax, unused and undefined names

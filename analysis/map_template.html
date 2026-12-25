@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song map</title>
+<style>
+:root { color-scheme: light dark; }
+.map {
+  --ink: var(--foreground, light-dark(#191919, #efefef)); --soft: var(--muted-foreground, light-dark(#666, #9c9c9c));
+  --line: var(--border, light-dark(#e2e2e2, #3a3a3a)); --bg: var(--background, light-dark(#fff, #191919));
+  --hook: light-dark(#257de0, #338ced); --verse: light-dark(#f47230, #e76624);
+  --chorus: light-dark(#00b894, #00a888); --bridge: light-dark(#6a4ce2, #9887ef);
+  font: 13px/1.45 var(--font-sans, system-ui, sans-serif); color: var(--ink); position: relative; max-width: 1200px; margin: 0 auto;
+}
+.map audio { width: 100%; margin-bottom: 8px; }
+.map svg { display: block; width: 100%; touch-action: pan-y; }
+.map text { fill: var(--ink); font-size: 11px; }
+.map text.soft { fill: var(--soft); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--soft); font-size: 12px; margin-bottom: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.legend i.dot { border-radius: 50%; background: var(--ink); }
+.legend i.open { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
+.tip { position: absolute; pointer-events: none; background: var(--popover, var(--bg)); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; z-index: 2; }
+.scroll { overflow-x: auto; }
+.map table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 12px; }
+.map th { text-align: left; font-weight: 500; color: var(--soft); }
+.map th, .map td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.map td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.map button { all: unset; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.map button:focus-visible { outline: 2px solid var(--ring, currentColor); outline-offset: 2px; }
+.map details { margin-top: 12px; } .map summary { cursor: pointer; color: var(--soft); }
+</style>
+<div class="map">
+  <audio controls preload="metadata" hidden></audio>
+  <div class="legend">
+    <span><i style="background:var(--hook)"></i>hook / frame</span><span><i style="background:var(--verse)"></i>verse</span>
+    <span><i style="background:var(--chorus)"></i>chorus</span><span><i style="background:var(--bridge)"></i>bridge / key change</span>
+    <span class="motif"><i class="dot"></i>hook found</span><span class="motif"><i class="dot open"></i>hook, weaker evidence</span>
+  </div>
+  <svg height="300" role="img" aria-label="Song map: sections, keys and loudness over time"></svg>
+  <div class="tip"></div>
+  <div class="scroll"><table id="sections"></table></div>
+  <details><summary>All bars</summary><div class="scroll"><table id="bars"></table></div></details>
+</div>
+<script>
+const D = __DATA__;
+const $ = q => document.querySelector(q), svg = $("svg"), tip = $(".tip"), audio = $("audio");
+document.title = D.title;
+if (!D.motifs.length) document.querySelectorAll(".motif").forEach(e => e.remove());
+const sec = b => { const i = Math.min(Math.floor(b), D.beats.length - 2); return D.beats[i] + (b - i) * (D.beats[i + 1] - D.beats[i]); }, clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const n = D.loudness.length, end = sec(n), NS = "http://www.w3.org/2000/svg";
+const add = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]);
+  if (text != null) e.textContent = text; svg.append(e); return e; };
+audio.addEventListener("loadedmetadata", () => audio.hidden = false);
+audio.src = D.audio;
+const play = s => { if (!audio.hidden) { audio.currentTime = s; audio.play(); } };
+let x, cursor, head;
+function draw() {
+  svg.replaceChildren();
+  const W = svg.clientWidth, L = 34, R = 6, top = 134, bottom = 272;
+  x = s => L + s / end * (W - L - R);
+  const y = db => top + Math.min(30, -db) / 30 * (bottom - top);
+  if (D.motifs.length) add("text", {x: 0, y: 14, class: "soft"}, "hook");
+  for (const m of D.motifs) for (const [list, open] of [[m.found_at, 0], [m.claimed, 1]]) for (const h of list)
+    add("circle", {cx: x(sec(h.beat)), cy: 10, r: open ? 3.5 : 4.5, fill: open ? "none" : "var(--ink)", stroke: open ? "var(--ink)" : "var(--bg)", "stroke-width": open ? 2 : 1});
+  let row = 0;
+  for (const s of D.sections) {
+    const a = x(sec(s.start_beat)), b = x(sec(s.end_beat));
+    const r = add("rect", {x: a, y: 54, width: Math.max(1, b - a - 2), height: 22, rx: 3, fill: `var(--${s.kind})`, style: "cursor:pointer"});
+    r.onclick = () => play(sec(s.start_beat));
+    const t = add("text", {x: a, y: 46}, s.name);
+    // a label wider than its block goes one row up, so neighbours never collide
+    const wide = t.getComputedTextLength() > b - a - 4; row = wide && !row ? 1 : 0;
+    if (row) t.setAttribute("y", 32);
+    if (a + t.getComputedTextLength() > W) { t.setAttribute("x", W - R); t.setAttribute("text-anchor", "end"); }
+  }
+  // merge neighbouring sections by tonal center given in the plan
+  let i = 0;
+  while (i < D.sections.length) {
+    let j = i; const k = D.sections[i].center;
+    while (j + 1 < D.sections.length && D.sections[j + 1].center === k) j++;
+    const a = x(sec(D.sections[i].start_beat)), b = x(sec(D.sections[j].end_beat));
+    add("line", {x1: a, x2: b - 3, y1: 90, y2: 90, stroke: "var(--soft)", "stroke-width": 2});
+    add("text", {x: a, y: 106, class: "soft"}, k);
+    i = j + 1;
+  }
+  add("text", {x: 0, y: top - 10, class: "soft"}, "loudness, dB below the loudest beat");
+  for (const db of [0, -10, -20, -30]) {
+    add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: "var(--line)"});
+    add("text", {x: L - 6, y: y(db) + 4, "text-anchor": "end", class: "soft"}, db);
+  }
+  const pts = D.loudness.map((v, k) => `${x(sec(k + .5)).toFixed(1)},${y(v).toFixed(1)}`);
+  add("path", {d: `M${x(sec(.5))},${y(-30)}L${pts.join("L")}L${x(sec(n - .5))},${y(-30)}Z`, fill: "var(--ink)", opacity: .1});
+  add("path", {d: "M" + pts.join("L"), fill: "none", stroke: "var(--ink)", "stroke-width": 2, "stroke-linejoin": "round"});
+  for (let s = 0; s < end; s += W < 500 ? 60 : 30) add("text", {x: x(s), y: 290, "text-anchor": "middle", class: "soft"}, clock(s));
+  cursor = add("line", {y1: 54, y2: bottom, stroke: "var(--soft)", visibility: "hidden"});
+  head = add("line", {y1: 54, y2: bottom, stroke: "var(--ink)", "stroke-width": 2, visibility: "hidden"});
+}
+svg.onpointermove = e => {
+  const px = e.clientX - svg.getBoundingClientRect().left, at = (px - 34) / (svg.clientWidth - 40) * end, k = D.beats.findLastIndex(b => b <= at);
+  if (k < 0 || k >= n) return svg.onpointerleave();
+  const bar = D.bars.findLastIndex(b => b <= k), s = D.sections.find(s => k >= s.start_beat && k < s.end_beat);
+  tip.replaceChildren(...[`${s.name}, bar ${bar + 1}, ${clock(sec(k))}`, `${D.table[bar].chords}`, `${D.loudness[k]} dB`].map(t => Object.assign(document.createElement("div"), {textContent: t})));
+  tip.style.display = "block";
+  tip.style.left = Math.min(px + 12, svg.clientWidth - tip.offsetWidth) + "px"; tip.style.top = svg.offsetTop + 150 + "px";
+  for (const a of ["x1", "x2"]) cursor.setAttribute(a, px); cursor.setAttribute("visibility", "visible");
+};
+svg.onpointerleave = () => { tip.style.display = "none"; cursor.setAttribute("visibility", "hidden"); };
+audio.ontimeupdate = () => { for (const a of ["x1", "x2"]) head.setAttribute(a, x(audio.currentTime)); head.setAttribute("visibility", "visible"); };
+const table = (el, head, rows) => { const tr = (cells, tag) => { const r = el.insertRow(); cells.forEach(c => { const d = document.createElement(tag);
+  c instanceof Node ? d.append(c) : d.textContent = c; if (typeof c === "number" || /^[\d:.\-]+$/.test(c)) d.className = "n"; r.append(d); }); }; tr(head, "th"); rows.forEach(r => tr(r, "td")); };
+table($("#sections"), ["Section", "Time", "Beats", "What happens"], D.sections.map(s => {
+  const b = Object.assign(document.createElement("button"), {textContent: s.name}); b.onclick = () => play(sec(s.start_beat));
+  return [b, clock(sec(s.start_beat)) + "-" + clock(sec(s.end_beat)), s.beats, s.reading || ""]; }));
+table($("#bars"), ["Bar", "Time", "Beats", "Chords (rough)", "dB"], D.table.map(r => [r.bar, r.time, r.beats, r.chords, r.db]));
+draw(); new ResizeObserver(draw).observe(svg.parentElement);
+</script>
+</html>
