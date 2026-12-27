@@ -754,8 +754,8 @@ const GAUGES = [
     title: { en: "Harmonic fullness (Flex-5)", de: "Akkordfülle (Flex-5)" },
     target: { en: "Lower bound: 60%", de: "Untergrenze: 60%" },
     desc: {
-      en: "Share of playing time with at least 3 distinct chord notes. Below 60% sounds like a thin lead + bass sketch. There is no upper limit: a professional brass sextet (\"The Story\") is at 89%; overdoing it is kept in check by the tutti and endurance rules.",
-      de: "Anteil der Spielzeit mit mindestens 3 verschiedenen Akkordtönen. Unter 60% klingt der Satz schnell dünn wie Melodie + Bass. Eine Obergrenze gibt es nicht: Ein Profi-Blechbläsersextett (\"The Story\") liegt bei 89 %; zu viel davon bremsen die Tutti- und Ausdauerregeln."
+      en: "Share of playing time with at least 3 distinct chord notes. Below 60% sounds like a thin lead + bass sketch. There is no upper limit.",
+      de: "Anteil der Spielzeit mit mindestens 3 verschiedenen Akkordtönen. Unter 60% klingt der Satz schnell dünn wie Melodie + Bass. Eine Obergrenze gibt es nicht."
     },
     zones: [
       { left: 0, width: 60, color: "#fca5a5" },
@@ -1020,8 +1020,8 @@ const RULES = [
     id: "bass-drop", ensemble: "flex5", severity: "WARN",
     title: { en: "Drop the bass on purpose", de: "Bass bewusst weglassen" },
     desc: {
-      en: "Dropping the bass is a device: a short break before a new section, or a stripped passage where the tune stands bare (sing-along, a tear-jerking moment in a ballad) and the rest of the band thins out with it. A forgotten bass sounds different: the others play on as full, busy or loud as before. Every stretch where the Tuba rests while chords sound is compared with the 2 bars before it: 1 bar or less is a break; if the other parts thin out (75% of the notes or fewer, 3/4 of a part fewer, or about one dynamic level softer) it is stripped; otherwise the linter warns. Long drops are judged bar by bar. With -v all drops are listed with their kind. A professional brass sextet (\"The Story\") drops the bass only once, as a 2-beat break before the key change.",
-      de: "Den Bass wegzulassen ist ein Stilmittel: ein kurzer Break vor einem neuen Teil, oder eine ausgedünnte Stelle, an der die Melodie frei steht (Mitsingen, der Gänsehautmoment in einer Ballade) und der Rest der Band mit ausdünnt. Ein vergessener Bass klingt anders: Die anderen spielen so voll, bewegt oder laut weiter wie vorher. Jede Stelle, an der die Tuba pausiert, während Akkorde klingen, wird mit den 2 Takten davor verglichen: höchstens 1 Takt ist ein Break; dünnen die anderen Stimmen aus (höchstens 75 % der Töne, 3/4 Stimme weniger oder etwa eine Dynamikstufe leiser), ist sie bewusst ausgedünnt; sonst warnt der Linter. Lange Stellen werden Takt für Takt beurteilt. Mit -v werden alle Stellen mit ihrer Art aufgelistet. Ein Profi-Blechbläsersextett (\"The Story\") lässt den Bass nur einmal weg, als 2-Schläge-Break vor dem Tonartwechsel."
+      en: "Dropping the bass works as a short break or when the rest of the band thins out with it. Warns when the Tuba rests for more than 1 bar while the others play on as full, busy and loud as in the 2 bars before.",
+      de: "Den Bass wegzulassen wirkt als kurzer Break oder wenn der Rest der Band mit ausdünnt. Warnt, wenn die Tuba mehr als 1 Takt pausiert, während die anderen so voll, bewegt und laut weiterspielen wie in den 2 Takten davor."
     },
     limit: { en: "No bass gap of > 1 bar while the others play on", de: "Keine Basslücke > 1 Takt, während die anderen weiterspielen" }
   },
@@ -1047,10 +1047,10 @@ const RULES = [
     id: "melody-buried", ensemble: "flex5", severity: "WARN",
     title: { en: "Keep low-brass solos audible", de: "Horn- und Posaunensoli nicht überdecken" },
     desc: {
-      en: "Warns when Horn or Trombone carries the melody and, for 2 or more bars in a row, a Trumpet above it (or at most a 4th below) attacks together with at least half of its notes at the same or a louder level. Trumpets holding chords, hitting off-beat chords, filling the tune's pauses, playing softer or doubling the tune are fine: that is how a professional brass sextet (\"The Story\") keeps a baritone tune on top. Needs the tune (--reference or --tune-part).",
-      de: "Warnt, wenn Horn oder Posaune die Melodie haben und eine Trompete darüber (oder höchstens eine Quarte darunter) mindestens 2 Takte am Stück mit mindestens der Hälfte der Melodietöne gleichzeitig einsetzt, gleich laut oder lauter. Liegende Akkorde, Akkordschläge auf der unbetonten Zeit, Einwürfe in den Pausen der Melodie, leiseres Spiel oder Verdoppeln der Melodie sind in Ordnung: So hält ein Profi-Blechbläsersextett (\"The Story\") eine Baritonmelodie oben. Braucht die Melodie (--reference oder --tune-part)."
+      en: "Warns when Horn or Trombone has the melody and a Trumpet near or above it plays the same rhythm at the same or a louder level for 2 or more bars in a row. Holding chords, filling the pauses, playing softer or doubling the tune is fine. Needs the tune (--reference or --tune-part).",
+      de: "Warnt, wenn Horn oder Posaune die Melodie haben und eine Trompete in der Nähe oder darüber mindestens 2 Takte am Stück denselben Rhythmus gleich laut oder lauter spielt. Liegende Akkorde, Einwürfe in den Pausen, leiseres Spiel oder Verdoppeln sind in Ordnung. Braucht die Melodie (--reference oder --tune-part)."
     },
-    limit: { en: "Under a low tune: trumpets hold, hit chords, fill pauses or play softer", de: "Unter einer tiefen Melodie: Trompeten halten, schlagen Akkorde, füllen Pausen oder spielen leiser" }
+    limit: { en: "Trumpets hold, fill or play softer", de: "Trompeten halten, füllen oder spielen leiser" }
   },
   {
     id: "texture-variety", ensemble: "flex5", severity: "WARN",
@@ -1074,8 +1074,8 @@ const RULES = [
     id: "harmonic-fullness", ensemble: "flex5", severity: "WARN",
     title: { en: "Full quintet harmony", de: "Voller Quintettklang" },
     desc: {
-      en: "Measures how much of the piece forms a full chord (3+ distinct notes). Warns below 60%. A lower bound only: there is no upper limit (\"The Story\" is at 89%); overdoing it is kept in check by the tutti and endurance rules.",
-      de: "Misst, wie oft mindestens 3 verschiedene Akkordtoene gleichzeitig erklingen. Warnung unter 60%. Nur eine Untergrenze: Eine Obergrenze gibt es nicht (\"The Story\" liegt bei 89 %); zu viel davon bremsen die Tutti- und Ausdauerregeln."
+      en: "Measures how much of the piece forms a full chord (3+ distinct notes). Warns below 60%, there is no upper limit.",
+      de: "Misst, wie oft mindestens 3 verschiedene Akkordtöne gleichzeitig erklingen. Warnung unter 60%, eine Obergrenze gibt es nicht."
     },
     limit: { en: ">= 60% (no upper limit)", de: ">= 60 % (keine Obergrenze)" }
   },

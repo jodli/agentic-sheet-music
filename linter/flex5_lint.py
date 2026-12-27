@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from music21 import chord, converter, harmony, pitch, tempo
@@ -26,6 +27,7 @@ from common import (  # noqa: E402
     Issue,
     KeySpan,
     MeasureSpan,
+    SliceRecord,
     VoiceEvent,
     bar_at,
     build_key_map,
@@ -183,104 +185,61 @@ def parse_tune_part(
     return sorted(segments, key=lambda seg: seg[1])
 
 
-# Bass drops: thresholds for "the rest of the band thins out too" (stripped) versus "plays on"
-DROP_FEWER_NOTES = 0.75   # accompaniment notes per beat at most 75% of the 2 bars before
-DROP_FEWER_PARTS = 0.75   # or on average 3/4 of a part fewer playing
-DROP_SOFTER = 8           # or about one dynamic level softer (MIDI velocity)
+def check_bass_drop(
+    voice_events: dict[str, list[VoiceEvent]],
+    slices: list[SliceRecord],
+    measures: list[MeasureSpan],
+    bass: str,
+    tune_at: Callable[[float], str | None],
+) -> list[Issue]:
+    """Bass rests for more than a bar while the band plays on, which sounds like a mistake.
 
+    A drop is fine as a short break, or when the others thin out too. So every bar of it is compared
+    with the 2 bars before: clearly fewer accompaniment notes, fewer parts or softer counts as thinner."""
 
-def find_bass_drops(voice_events, slice_records, measures, order, tune_at, bass="Tuba"):
-    """Stretches where the bass rests while chords sound, each judged against the 2 bars before it.
+    def texture(start: float, end: float) -> tuple[float, float, float, float]:
+        """Accompaniment notes per beat, accompaniment parts, mean velocity, beats with a chord."""
+        parts = chords = 0.0
+        for s, e, meta in slices:
+            overlap = min(end, e) - max(start, s)
+            if overlap > 1e-6:
+                parts += overlap * sum(v not in (bass, tune_at(max(start, s))) for v in meta)
+                if len(meta) >= 3 and len({m[2].pitchClass for m in meta.values()}) >= 2:
+                    chords += overlap
+        attacks = [(v, ev) for v in voice_events if v != bass for ev in voice_events[v] if start <= ev[0] < end]
+        notes = sum(v != tune_at(ev[0]) for v, ev in attacks)
+        level = sum(ev[4] for _v, ev in attacks) / len(attacks) if attacks else 0.0
+        return notes / (end - start), parts / (end - start), level, chords
 
-    Returns (start, end, kind, runs): kind is "break" (1 bar or less), "stripped" or "plays on";
-    runs lists the stretches where the band plays on: (start, end, before, during), each of before
-    and during = (accompaniment notes per beat, accompaniment parts playing, mean velocity).
-    The accompaniment is every part but the bass and the tune (all but the bass if the tune is unknown).
-    A drop before the bass's first note (an intro without bass) is not judged."""
-    spans = sorted((ev[0], ev[1]) for ev in voice_events.get(bass, []))
-    if not spans or not measures:
-        return []
-    end_of_score = measures[-1][1]
-    gaps, last = [], spans[0][1]
-    for s, e in spans[1:]:
-        if s - last > 1e-3:
-            gaps.append((last, s))
-        last = max(last, e)
-    if end_of_score - last > 1e-3:
-        gaps.append((last, end_of_score))
-
-    def part_at(t):
-        return tune_at(t) if tune_at else None
-
-    def texture(a, b):
-        """(accompaniment notes/beat, accompaniment parts playing, mean velocity, chord beats) in [a, b)."""
-        length = b - a
-        if length <= 1e-6:
-            return None
-        parts_time = chord_beats = 0.0
-        for s, e, meta in slice_records:
-            ov = min(b, e) - max(a, s)
-            if ov <= 1e-6:
-                continue
-            tune = part_at(max(a, s))
-            parts_time += ov * sum(1 for v in meta if v not in (bass, tune))
-            if bass not in meta and len(meta) >= 3 and len({m[2].pitchClass for m in meta.values()}) >= 2:
-                chord_beats += ov
-        notes, vels = 0, []
-        for v in order:
-            if v == bass:
-                continue
-            for start, _end, _dur, _p, vel in voice_events[v]:
-                if a - 1e-6 <= start < b - 1e-6:
-                    vels.append(vel)
-                    if v != part_at(start):
-                        notes += 1
-        mean_vel = sum(vels) / len(vels) if vels else 0.0
-        return notes / length, parts_time / length, mean_vel, chord_beats
-
-    def thinner(now, before):
-        return (now[0] <= DROP_FEWER_NOTES * before[0] or now[1] <= before[1] - DROP_FEWER_PARTS
-                or (before[2] - now[2] >= DROP_SOFTER and now[2] > 0))
-
-    drops = []
-    for a, b in gaps:
-        during = texture(a, b)
-        if not during or during[3] < 1.0 - 1e-6:
-            continue  # nothing chordal sounds without the bass
-        bar = next(((s, e) for s, e, _n in measures if s - 1e-6 <= a < e), measures[-1][:2])
-        bar_len = bar[1] - bar[0]
-        if b - a <= bar_len + 1e-3:
-            drops.append((a, b, "break", []))
+    issues: list[Issue] = []
+    events = voice_events[bass]
+    ends = [ev[1] for ev in events]
+    for start, end in zip(ends, [*(ev[0] for ev in events[1:]), slices[-1][1]]):
+        bar_len = next(e - s for s, e, _num in measures if s - 1e-6 <= start < e)
+        if end - start <= bar_len + 1e-3:
             continue
-        before = texture(max(0.0, a - 2 * bar_len), a)
-        runs, cur = [], None  # cur = [start, end, chord beats, [textures]]
-        for s, e, _n in measures:
-            lo, hi = max(a, s), min(b, e)
+        notes, parts, level, _chords = texture(max(0.0, start - 2 * bar_len), start)
+        full_bars, full_beats = [], 0.0
+        for s, e, num in measures:
+            lo, hi = max(s, start), min(e, end)
             if hi - lo <= 1e-6:
                 continue
-            now = texture(lo, hi)
-            plays_on = now[3] >= 0.5 and not thinner(now, before)
-            if plays_on and cur and abs(cur[1] - lo) <= 1e-3:
-                cur[1], cur[2] = hi, cur[2] + now[3]
-                cur[3].append((now, hi - lo))
-            elif plays_on:
-                if cur:
-                    runs.append(cur)
-                cur = [lo, hi, now[3], [(now, hi - lo)]]
-            elif cur:
-                runs.append(cur)
-                cur = None
-        if cur:
-            runs.append(cur)
-        warn = []
-        for r_start, r_end, beats, parts in runs:
-            if beats < bar_len - 1e-3:
-                continue
-            total = sum(w for _t, w in parts)
-            avg = tuple(sum(t[i] * w for t, w in parts) / total for i in range(3))
-            warn.append((r_start, r_end, before[:3], avg))
-        drops.append((a, b, "plays on" if warn else "stripped", warn))
-    return drops
+            bar_notes, bar_parts, bar_level, chords = texture(lo, hi)
+            thinner = bar_notes <= 0.75 * notes or bar_parts <= parts - 0.75 or 0 < bar_level <= level - 8
+            if chords >= 0.5 and not thinner:
+                full_bars.append(num)
+                full_beats += chords
+        if full_beats >= bar_len - 1e-3:
+            issues.append(
+                Issue(
+                    "WARN",
+                    "bass-drop",
+                    format_loc(start, measures),
+                    f"{bass} rests for {(end - start) / bar_len:.1f} bars while the others play on as before in "
+                    f"m.{', '.join(map(str, full_bars))}: bring the bass back or thin out the others too",
+                )
+            )
+    return issues
 
 
 def lint_midi(
@@ -634,60 +593,47 @@ def lint_midi(
         # reversed: at a handover the new part wins
         return next((v for v, start, end, _n in reversed(melody_segments) if start - 0.05 <= t <= end + 0.5), None)
 
-    # A horn or trombone tune the trumpets compete with. Calibrated 2026-12-26 on Scharnagl's "The Story":
-    # both trumpets may sound over a baritone tune, in its register and at its level, as long as they
-    # hold, hit chords, fill its pauses or play softer. Buried = for 2+ bars in a row a trumpet above the
-    # tune (or at most a 4th below its lowest note) attacks together with at least half of its notes,
-    # at least as loud. A trumpet doubling the tune in unison/octaves reinforces it and does not count.
-    trumpets = [v for v in order if family[v] == "trumpet"]
-
-    def doubles_tune(tp: str, carrier: str, b_s: float, b_e: float) -> bool:
-        return any({tp, carrier} == {up, lo} and d_s < b_e and d_e > b_s
-                   for up, lo, d_s, d_e, _n, _k in doubled_lines)
-
-    def report_buried(carrier: str, run: list) -> None:
-        if len(run) < 2:
-            return
-        parts = [tp for tp in trumpets if any(tp in comp for _num, comp in run)]
-        shares = [share for _num, comp in run for share in comp.values()]
-        issues.append(
-            Issue(
-                "WARN",
-                "melody-buried",
-                f"{carrier} m.{run[0][0]}",
-                f"{carrier} tune m.{run[0][0]}-{run[-1][0]} competes with {' + '.join(parts)}: they attack "
-                f"together with {min(shares):.0%}-{max(shares):.0%} of its notes at the same or a louder level. "
-                "Under a low tune let the trumpets hold, hit chords, fill its pauses or play softer",
-            )
+    # melody-buried: for 2+ bars in a row a trumpet attacks together with at least half of a low tune's
+    # notes, at least as loud, above it or at most a 4th below. Doubling the tune is fine.
+    def competes(trumpet: str, carrier: str, tune: list[VoiceEvent], bar_start: float, bar_end: float) -> bool:
+        notes = [ev for ev in voice_events[trumpet] if bar_start <= ev[0] < bar_end]
+        doubled = any({trumpet, carrier} == {d[0], d[1]} and d[2] < bar_end and d[3] > bar_start for d in doubled_lines)
+        if not notes or doubled:
+            return False
+        together = sum(any(abs(ev[0] - t[0]) <= 0.1 for ev in notes) for t in tune)
+        return (
+            together >= len(tune) / 2
+            and max(ev[3].midi for ev in notes) >= min(t[3].midi for t in tune) - 5
+            and max(ev[4] for ev in notes) >= max(t[4] for t in tune)
         )
 
     for carrier, seg_s, seg_e, cnt in melody_segments:
         if ROLE_FAMILY[carrier] not in {"horn", "trombone"} or cnt < 4:
             continue
-        run: list[tuple[int, dict[str, float]]] = []  # consecutive bars with competing trumpets
-        for b_s, b_e, num in measures:
-            if b_e <= seg_s or b_s > seg_e:
+        runs: list[list[int]] = []  # consecutive bars with a competing trumpet
+        for bar_start, bar_end, num in measures:
+            tune = [
+                ev for ev in voice_events[carrier] if bar_start <= ev[0] < bar_end and seg_s - 0.05 <= ev[0] <= seg_e
+            ]
+            if len(tune) < 2 or not any(
+                competes(v, carrier, tune, bar_start, bar_end) for v in order if ROLE_FAMILY[v] == "trumpet"
+            ):
                 continue
-            tune = [ev for ev in voice_events[carrier] if b_s <= ev[0] < b_e and seg_s - 0.05 <= ev[0] <= seg_e]
-            competing: dict[str, float] = {}
-            if len(tune) >= 2:
-                t_vel = max(ev[4] for ev in tune)
-                t_low = min(ev[3].midi for ev in tune)
-                for tp in trumpets:
-                    tn = [ev for ev in voice_events[tp] if b_s <= ev[0] < b_e]
-                    if not tn or doubles_tune(tp, carrier, b_s, b_e):
-                        continue
-                    together = sum(1 for t_ev in tune if any(abs(ev[0] - t_ev[0]) <= 0.1 for ev in tn))
-                    share = together / len(tune)
-                    near = any(ev[3].midi >= t_low - 5 for ev in tn)
-                    if share >= 0.5 and near and max(ev[4] for ev in tn) >= t_vel:
-                        competing[tp] = share
-            if competing:
-                run.append((num, competing))
+            if runs and runs[-1][-1] == num - 1:
+                runs[-1].append(num)
             else:
-                report_buried(carrier, run)
-                run = []
-        report_buried(carrier, run)
+                runs.append([num])
+        for run in runs:
+            if len(run) >= 2:
+                issues.append(
+                    Issue(
+                        "WARN",
+                        "melody-buried",
+                        f"{carrier} m.{run[0]}",
+                        f"{carrier} tune m.{run[0]}-{run[-1]}: a trumpet plays its rhythm at the same or a louder "
+                        "level. Let the trumpets hold, fill the pauses or play softer",
+                    )
+                )
 
     issues.extend(
         check_upper_spacing_holes(
@@ -728,31 +674,8 @@ def lint_midi(
             block_run, block_reported = 0.0, False
         prev_slice_end = s_end
 
-    # Tier 3: Bass drops (bass-drop). Dropping the bass is a deliberate device: a short break before a
-    # new section (Scharnagl, The Story m.68), or a stripped passage where the tune stands bare for a
-    # sing-along or a tear-jerking moment, the rest of the band thinning out with it. A forgotten bass
-    # sounds different: the others play on as full, busy or loud as before. Each drop (Tuba rests while
-    # >= 3 parts sound >= 2 pitch classes) is compared with the 2 bars before it; long drops bar by bar.
-    bass_drops = (
-        find_bass_drops(voice_events, slice_records, measures, order, tune_part_at if tune_known else None)
-        if "Tuba" in order else []
-    )
-    for d_start, d_end, kind, runs in bass_drops:
-        for r_start, r_end, before, during in runs:
-            a, b = bar_at(r_start, measures), bar_at(r_end - 1e-3, measures)
-            bars = f"m.{a}" if a == b else f"m.{a}-{b}"
-            change = f"{before[1]:.1f} -> {during[1]:.1f} parts, {before[0]:.1f} -> {during[0]:.1f} notes/beat"
-            if abs(before[2] - during[2]) >= 1:
-                change += f", level {before[2]:.0f} -> {during[2]:.0f}"
-            issues.append(
-                Issue(
-                    "WARN",
-                    "bass-drop",
-                    format_loc(r_start, measures),
-                    f"Bass drops out ({bars}) while the band plays on as full or fuller ({change}): that sounds like a "
-                    "missing bass, not a stripped moment. Bring the bass back or strip the others too",
-                )
-            )
+    if voice_events.get("Tuba"):
+        issues.extend(check_bass_drop(voice_events, slice_records, measures, "Tuba", tune_part_at))
 
     # Tier 3: Orchestration metrics (harmonic fullness, workload balance, rhythmic independence)
     harmonic_fullness = (full_harmony_beats / total_active_beats) if total_active_beats > 0 else 0.0
@@ -762,7 +685,7 @@ def lint_midi(
                 "WARN",
                 "harmonic-fullness",
                 "Score",
-                f"Harmonic fullness (>= 3 pitch classes) is {harmonic_fullness:.0%} of active music; warns below 60% (a lower bound only: full harmony is never a fault)",
+                f"Harmonic fullness (>= 3 pitch classes) is {harmonic_fullness:.0%} of active music; target >= 60%",
             )
         )
 
@@ -827,7 +750,6 @@ def lint_midi(
         "harmonic_fullness": harmonic_fullness,
         "note_counts": note_counts,
         "workload_balance": workload_balance,
-        "bass_drops": bass_drops,
         "rhythmic_independence": rhythmic_independence,
         "tune_suggestion": tune_suggestion,
         "part_independence": part_indep,
@@ -938,21 +860,10 @@ def main() -> int:
             nc_str = ", ".join(f"{k}:{v}" for k, v in stats["note_counts"].items())
             ind_str = ", ".join(f"{k}:{v:.0%}" for k, v in stats["part_independence"].items()) or "tune unknown"
             print(f"\nOrchestration metrics:")
-            print(f"  Harmonic fullness (>=3 PCs): {stats['harmonic_fullness']:.0%} (warns below 60%)")
+            print(f"  Harmonic fullness (>=3 PCs): {stats['harmonic_fullness']:.0%} (target >= 60%)")
             print(f"  Player workload balance:     {stats['workload_balance']:.2f} ({nc_str})")
             indep = stats["rhythmic_independence"]
             print(f"  Rhythmic independence:       {f'{indep:.0%}' if indep is not None else 'n/a'} ({ind_str})")
-
-        if args.verbose and stats.get("bass_drops"):
-            print("\nBass drops (Tuba rests while chords sound):")
-            labels = {"break": "break (1 bar or less)", "stripped": "stripped: the others thin out too",
-                      "plays on": "band plays on (see bass-drop)"}
-            for d_start, d_end, kind, _runs in stats["bass_drops"]:
-                back = f"bass back at {format_loc(d_end, stats['measures'])}" if d_end < stats["measures"][-1][1] - 1e-3 else "bass does not return"
-                print(
-                    f"  {format_loc(d_start, stats['measures']):12s} -> "
-                    f"{format_loc(d_end, stats['measures']):12s} | {labels[kind]}; {back}"
-                )
 
         if args.verbose and stats.get("melody_segments"):
             print("\nMelody handoffs:")
