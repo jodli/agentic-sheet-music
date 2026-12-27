@@ -6,3 +6,11 @@ dependencies = [
     "music21>=10.5.2",
     "python-ly>=0.9.10",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.8",
+]
+
+[tool.ruff.lint]
+select = ["E9", "F"]  # real errors only: syntax, unused and undefined names
