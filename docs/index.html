@@ -948,8 +948,8 @@ const RULES = [
     id: "brass-endurance", ensemble: "flex5", severity: "WARN",
     title: { en: "Breathing room & brass endurance", de: "Atempausen & Ausdauer" },
     desc: {
-      en: "Flags any brass part playing more than 10 consecutive bars (40 beats) without at least a half-beat rest to breathe.",
-      de: "Warnt, wenn ein Bläser mehr als 10 Takte am Stück (40 Schläge) ohne mindestens einen halben Schlag Pause durchspielen muss."
+      en: "Flags any brass part playing more than 10 consecutive bars (counted in the piece's own time signature) without at least a half-beat rest to breathe.",
+      de: "Warnt, wenn ein Bläser mehr als 10 Takte am Stück (in der Taktart des Stücks gezählt) ohne mindestens einen halben Schlag Pause durchspielen muss."
     },
     limit: { en: "<= 10 bars nonstop", de: "Max. 10 Takte am Stück" }
   },
@@ -1085,8 +1085,8 @@ const RULES = [
     id: "rhythmic-variety", ensemble: "flex5", severity: "WARN",
     title: { en: "Avoid static block-chord fatigue", de: "Keine starren Blockakkorde" },
     desc: {
-      en: "Flags accompaniment locked in long half/whole-note block chords for more than 4 consecutive bars.",
-      de: "Warnt, wenn die Begleitung länger als 4 Takte nur aus unbewegten langen Blockakkorden besteht."
+      en: "Flags accompaniment locked in long block chords for more than 4 consecutive bars: at least 3 accompanying parts attack together, each note lasting at least half a bar (a half note in 4/4, a dotted quarter in 6/8). Counted in real bars, so 6/8 and 3/4 work too.",
+      de: "Warnt, wenn die Begleitung länger als 4 Takte nur aus langen Blockakkorden besteht: mindestens 3 Begleitstimmen setzen gemeinsam ein, jeder Ton mindestens einen halben Takt lang (Halbe im 4/4, punktierte Viertel im 6/8). Gezählt in echten Takten, also auch für 6/8 und 3/4 richtig."
     },
     limit: { en: "<= 4 bars static pads", de: "Max. 4 Takte starre Flächen" }
   },
