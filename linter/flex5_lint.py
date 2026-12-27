@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from music21 import chord, converter, harmony, pitch
+from music21 import chord, converter, harmony, key, pitch
 
 _LINTER_DIR = str(Path(__file__).resolve().parent)
 if _LINTER_DIR not in sys.path:
@@ -30,10 +30,12 @@ from common import (  # noqa: E402
     check_tendency_resolution,
     check_upper_spacing_holes,
     compile_lilypond,
-    detect_key,
+    bar_at,
+    build_key_map,
     extract_voice_events,
+    format_key_map,
     format_loc,
-    parse_ly_key,
+    KeySpan,
 )
 
 PART_ORDER = ["Trumpet 1", "Trumpet 2", "Horn", "Trombone", "Tuba"]
@@ -70,28 +72,28 @@ TBN_POS_1_2 = {
 } - {40, 41}
 TBN_POS_6_7 = {40, 41, 47, 48}  # E2 (7th), F2 (6th), B2 (7th), C3 (6th)
 
-# Sharp-heavy concert keys (> 1 sharp) less idiomatic for brass
-SHARP_HEAVY_KEYS = {
-    ("d", "major"), ("a", "major"), ("e", "major"), ("b", "major"), ("fis", "major"), ("cis", "major"),
-    ("b", "minor"), ("fis", "minor"), ("cis", "minor"), ("gis", "minor"), ("dis", "minor"),
-}
 
+def check_brass_keys(key_map: list[KeySpan], measures, where: str) -> list[Issue]:
+    """Every key of the piece with more than one sharp: flat keys (Bb, Eb, F, Ab) suit brass better.
 
-def check_ly_key(ly_path: Path) -> list[Issue]:
-    parsed = parse_ly_key(ly_path)
-    if parsed is None:
-        return []
-    _tonic_pc, mode, tonic_name = parsed
-    if (tonic_name, mode) in SHARP_HEAVY_KEYS:
-        return [
-            Issue(
-                "WARN",
-                "brass-friendly-key",
-                ly_path.name,
-                f"Concert key {tonic_name} {mode} has > 1 sharp; flat keys (Bb, Eb, F, Ab) suit brass better",
+    One finding per key span; where names the score when the piece has only one key."""
+    issues: list[Issue] = []
+    for span in key_map:
+        sharps = span.sharps
+        if sharps is None:  # key found from the notes: "Bb major" -> music21 "B-"
+            tonic = span.name.split()[0]
+            sharps = key.Key(tonic[0] + tonic[1:].replace("b", "-"), span.mode).sharps
+        if sharps > 1:
+            loc = where if len(key_map) == 1 else f"m.{bar_at(span.start, measures)}"
+            issues.append(
+                Issue(
+                    "WARN",
+                    "brass-friendly-key",
+                    loc,
+                    f"Concert key {span.name} has {sharps} sharps; flat keys (Bb, Eb, F, Ab) suit brass better",
+                )
             )
-        ]
-    return []
+    return issues
 
 
 def match_part_name(name: str, fallback: str) -> str:
@@ -137,8 +139,9 @@ def lint_midi(
     def bar_len_at(t: float) -> float:
         return next((m_e - m_s for m_s, m_e, _n in measures if m_s - 1e-6 <= t < m_e), 4.0)
 
-    tonic_pc, _mode = detect_key(score, ly_path)
     voice_events, all_boundaries = extract_voice_events(part_map, PART_ORDER)
+    key_map = build_key_map(score, voice_events, measures, ly_path)
+    issues.extend(check_brass_keys(key_map, measures, (ly_path or midi_path).name))
     slice_records = build_vertical_slices(voice_events, all_boundaries, PART_ORDER)
 
     # Per-voice range, endurance, and brass mechanics checks
@@ -368,8 +371,8 @@ def lint_midi(
     issues.extend(check_low_interval_limits(slice_records, measures))
     issues.extend(check_parallel_5ths_8ves(slice_records, PART_ORDER, measures))
     issues.extend(check_upper_spacing_holes(slice_records, UPPER_VOICES, measures, min_active_voices=4, max_gap=12))
-    issues.extend(check_doubled_leading_tone(slice_records, tonic_pc, measures, min_voices=3))
-    issues.extend(check_tendency_resolution(voice_events, slice_records, tonic_pc, "Tuba", measures, PART_ORDER))
+    issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
+    issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, PART_ORDER))
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
 
@@ -642,6 +645,7 @@ def lint_midi(
         "melody_total": melody_total,
         "melody_carriers": melody_carriers,
         "melody_segments": melody_segments,
+        "key_map": key_map,
         "measures": measures,
     }
     return issues, stats
@@ -672,7 +676,6 @@ def main() -> int:
 
     if target.suffix == ".ly":
         ly_path = target
-        all_issues.extend(check_ly_key(target))
         midi_path, compile_issues = compile_lilypond(target, out_dir)
         all_issues.extend(compile_issues)
         if not midi_path.exists():
@@ -717,6 +720,8 @@ def main() -> int:
                 f"Melody fidelity: {stats['melody_matched']}/{stats['melody_total']} ({carriers})"
             )
         print(" | ".join(summary_parts))
+        key_lines = format_key_map(stats["key_map"], stats["measures"])
+        print("Keys: " + "\n      ".join(key_lines))
 
         if args.verbose and stats.get("note_counts"):
             nc_str = ", ".join(f"{k}:{v}" for k, v in stats["note_counts"].items())
