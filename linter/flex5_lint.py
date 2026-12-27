@@ -23,6 +23,7 @@ _LINTER_DIR = str(Path(__file__).resolve().parent)
 if _LINTER_DIR not in sys.path:
     sys.path.insert(0, _LINTER_DIR)
 
+from energy import energy_report, parse_sections  # noqa: E402
 from common import (  # noqa: E402
     Issue,
     KeySpan,
@@ -249,6 +250,7 @@ def lint_midi(
     max_tutti: float = 0.75,
     roles: list[str] | None = None,
     tune_part: str | None = None,
+    sections: dict[int, str] | None = None,
 ) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
@@ -750,6 +752,9 @@ def lint_midi(
         "harmonic_fullness": harmonic_fullness,
         "note_counts": note_counts,
         "workload_balance": workload_balance,
+        "energy": energy_report(
+            voice_events, slice_records, measures, seconds_per_quarter, "Tuba", sections
+        ),
         "rhythmic_independence": rhythmic_independence,
         "tune_suggestion": tune_suggestion,
         "part_independence": part_indep,
@@ -776,6 +781,14 @@ def main() -> int:
     tune.add_argument(
         "--tune-part",
         help='Who has the tune when there is no reference: "Trumpet 1" or bar ranges "Horn:5-17, Trumpet 2:18-20"',
+    )
+    parser.add_argument(
+        "--energy", action="store_true", help="Print parts, fullness, notes per second, level and bass per section"
+    )
+    parser.add_argument(
+        "--sections",
+        type=parse_sections,
+        help='Start bars for --energy, e.g. "1:Intro,5:Verse 1,21:Chorus" (default: every 4 bars)',
     )
     parser.add_argument(
         "--flex-safe",
@@ -830,6 +843,7 @@ def main() -> int:
         max_tutti=args.max_tutti,
         roles=roles,
         tune_part=args.tune_part,
+        sections=args.sections,
     )
     all_issues.extend(lint_issues)
 
@@ -859,11 +873,16 @@ def main() -> int:
         if args.verbose and stats.get("note_counts"):
             nc_str = ", ".join(f"{k}:{v}" for k, v in stats["note_counts"].items())
             ind_str = ", ".join(f"{k}:{v:.0%}" for k, v in stats["part_independence"].items()) or "tune unknown"
-            print(f"\nOrchestration metrics:")
+            print("\nOrchestration metrics:")
             print(f"  Harmonic fullness (>=3 PCs): {stats['harmonic_fullness']:.0%} (target >= 60%)")
             print(f"  Player workload balance:     {stats['workload_balance']:.2f} ({nc_str})")
             indep = stats["rhythmic_independence"]
             print(f"  Rhythmic independence:       {f'{indep:.0%}' if indep is not None else 'n/a'} ({ind_str})")
+
+        if args.verbose or args.energy or args.sections:
+            print("\nEnergy by section:")
+            for line in stats["energy"]:
+                print(f"  {line}")
 
         if args.verbose and stats.get("melody_segments"):
             print("\nMelody handoffs:")
