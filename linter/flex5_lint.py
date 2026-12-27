@@ -132,6 +132,11 @@ def lint_midi(
         part_map[match_part_name(name, PART_ORDER[idx])] = part
 
     measures = build_measure_map(score)
+
+    # Bar length (quarters) at offset t: rules count in real bars, so 6/8 and 3/4 count right
+    def bar_len_at(t: float) -> float:
+        return next((m_e - m_s for m_s, m_e, _n in measures if m_s - 1e-6 <= t < m_e), 4.0)
+
     tonic_pc, _mode = detect_key(score, ly_path)
     voice_events, all_boundaries = extract_voice_events(part_map, PART_ORDER)
     slice_records = build_vertical_slices(voice_events, all_boundaries, PART_ORDER)
@@ -193,13 +198,14 @@ def lint_midi(
                 run_start, run_end = start, end
         if run_end - run_start > max_run:
             max_run, max_run_start = run_end - run_start, run_start
-        if max_run > 40.0:
+        run_bars = max_run / bar_len_at(max_run_start)
+        if run_bars > 10.0 + 1e-6:
             issues.append(
                 Issue(
                     "WARN",
                     "brass-endurance",
                     f"{voice_name} {format_loc(max_run_start, measures)}",
-                    f"Plays {max_run / 4.0:.1f} consecutive bars without a rest (>= 0.5 beats)",
+                    f"Plays {run_bars:.1f} consecutive bars without a rest (>= 0.5 beats)",
                 )
             )
 
@@ -213,13 +219,13 @@ def lint_midi(
                     if start - prev_end >= 0.5:
                         hi_start = start
                     prev_end = end
-                    if hi_run > 8.0:
+                    if hi_run / bar_len_at(hi_start) > 2.0 + 1e-6:
                         issues.append(
                             Issue(
                                 "WARN",
                                 "high-register-fatigue",
                                 f"{voice_name} {format_loc(hi_start, measures)}",
-                                f"Sustained high register (> {'D5' if voice_name == 'Trumpet 1' else 'G4'}) for {hi_run / 4.0:.1f} bars",
+                                f"Sustained high register (> {'D5' if voice_name == 'Trumpet 1' else 'G4'}) for {hi_run / bar_len_at(hi_start):.1f} bars",
                             )
                         )
                         hi_run = -999.0
@@ -515,30 +521,34 @@ def lint_midi(
                 return carrier
         return "Trumpet 1"
 
-    block_run, block_start, block_reported, prev_slice_end = 0.0, 0.0, False, -999.0
+    # Measured in bars, not quarters, so 6/8 and 3/4 count right: a block note lasts at least half a
+    # bar (a half note in 4/4, a dotted quarter in 6/8), and the warning comes after more than 4 bars.
+    block_run, block_start, block_reported, prev_slice_end = 0.0, 0.0, False, -999.0  # block_run in bars
     for s_start, s_end, meta in slice_records:
         mel_v = active_melody_voice(s_start)
         accomp = {v: m for v, m in meta.items() if v != mel_v}
+        bar_len = bar_len_at(s_start)
         is_block = False
         if len(accomp) >= 3:
             starts = [m[0] for m in accomp.values()]
             durs = [m[1] for m in accomp.values()]
-            if all(d >= 2.0 for d in durs) and (max(starts) - min(starts) <= 0.05):
+            if all(d >= bar_len / 2 - 1e-6 for d in durs) and (max(starts) - min(starts) <= 0.05):
                 is_block = True
         if is_block and abs(s_start - prev_slice_end) <= 0.5:
-            block_run += s_end - s_start
-            if block_run > 16.0 and not block_reported:
+            block_run += (s_end - s_start) / bar_len
+            if block_run > 4.0 + 1e-6 and not block_reported:
                 issues.append(
                     Issue(
                         "WARN",
                         "rhythmic-variety",
                         format_loc(block_start, measures),
-                        f"Accompaniment locked in homophonic half/whole-note blocks for > {block_run / 4.0:.1f} bars",
+                        "Accompaniment locked in long block chords (all attacking together, each note at least "
+                        "half a bar) for more than 4 bars",
                     )
                 )
                 block_reported = True
         elif is_block:
-            block_run, block_start, block_reported = s_end - s_start, s_start, False
+            block_run, block_start, block_reported = (s_end - s_start) / bar_len, s_start, False
         else:
             block_run, block_reported = 0.0, False
         prev_slice_end = s_end
