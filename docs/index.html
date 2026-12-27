@@ -865,26 +865,26 @@ const RULES = [
     id: "parallel-5ths-8ves", ensemble: "flex5", severity: "WARN",
     title: { en: "Parallel fifths and octaves", de: "Quinten- und Oktavparallelen" },
     desc: {
-      en: "Flags two voices moving in the same direction in parallel 5ths or 8ves, which makes independent parts temporarily merge.",
-      de: "Meldet zwei Stimmen, die sich parallel in Quinten oder Oktaven bewegen, wodurch die Eigenständigkeit verloren geht."
+      en: "Flags parallel 5ths or 8ves between independent parts in a thin texture (3 parts or fewer). Doubled lines (unison or octaves for 3+ notes) and whole chords moving together are normal brass writing and pass.",
+      de: "Meldet Quinten- und Oktavparallelen zwischen eigenständigen Stimmen im dünnen Satz (höchstens 3 Stimmen). Verdopplungen (Unisono oder Oktaven ab 3 Tönen) und Rückungen des ganzen Akkords sind bei Blech normal und in Ordnung."
     },
-    limit: { en: "No parallel 5th / 8ve", de: "Keine parallele 5 / 8" }
+    limit: { en: "No parallel 5th / 8ve in a texture of <= 3 parts", de: "Keine parallele 5 / 8 im Satz mit <= 3 Stimmen" }
   },
   {
     id: "spacing-hole", ensemble: "flex5", severity: "WARN",
     title: { en: "No hollow spacing gaps", de: "Keine Löcher in den Oberstimmen" },
     desc: {
-      en: "Warns when two adjacent parts of the harmony layer are more than an octave apart during a full chord, leaving a hollow middle. The tune on top is a separate layer and is left out (without a known tune, the top part is left out).",
-      de: "Warnt, wenn zwei benachbarte Stimmen der Harmonieschicht im vollen Akkord mehr als eine Oktave auseinanderliegen. Die Melodie oben ist eine eigene Schicht und zählt nicht (ist die Melodie unbekannt, zählt die oberste Stimme nicht)."
+      en: "Warns when two adjacent parts of the harmony are more than an octave apart during a full chord, leaving a hollow middle. The tune on top and parts doubling the bass line don't count. If the tune is unknown, the top part is left out.",
+      de: "Warnt, wenn zwei benachbarte Harmoniestimmen im vollen Akkord mehr als eine Oktave auseinanderliegen. Die Melodie oben und Stimmen, die den Bass verdoppeln, zählen nicht. Ist die Melodie unbekannt, zählt die oberste Stimme nicht."
     },
     limit: { en: "Upper gap <= 12 st", de: "Abstand <= Oktave" }
   },
   {
-    id: "doubled-leading-tone", ensemble: "shared", severity: "WARN",
+    id: "doubled-leading-tone", ensemble: "barbershop", severity: "WARN",
     title: { en: "Do not double the leading tone", de: "Leitton nicht verdoppeln" },
     desc: {
-      en: "The 7th scale degree pulls strongly toward the tonic; doubling it in two voices makes intonation fragile and causes parallel octaves.",
-      de: "Der Leitton strebt stark zum Grundton. Wird er verdoppelt, leidet die Intonation und es drohen Oktavparallelen."
+      en: "The 7th scale degree pulls strongly toward the tonic; doubling it in two voices makes intonation fragile and causes parallel octaves. Barbershop only, brass doubles it on purpose.",
+      de: "Der Leitton strebt stark zum Grundton. Wird er verdoppelt, leidet die Intonation und es drohen Oktavparallelen. Nur Barbershop, Blech verdoppelt ihn bewusst."
     },
     limit: { en: "Max 1 voice on 7th", de: "Max. 1 Stimme auf Leitton" }
   },
@@ -892,8 +892,8 @@ const RULES = [
     id: "tendency-resolution", ensemble: "flex5", severity: "WARN",
     title: { en: "Resolve tendency tones cleanly", de: "Leitton & Septime sauber auflösen" },
     desc: {
-      en: "On dominant-to-tonic cadences (V to I), checks that the leading tone steps up to the tonic and the 7th steps down. Judged in the key of the chord it lands on, so a dominant before a key change counts in the new key.",
-      de: "Prüft bei Dominante-Tonika-Fortschreitungen, ob der Leitton nach oben und die Septime nach unten aufgelöst wird. Beurteilt in der Tonart des Zielakkords, eine Dominante vor einem Tonartwechsel zählt also schon in der neuen Tonart."
+      en: "On dominant-to-tonic cadences (V to I), checks that the leading tone steps up to the tonic and the 7th steps down, in the key of the chord it lands on. A leading tone in an inner voice may also fall to the 5th.",
+      de: "Prüft bei Dominante-Tonika-Fortschreitungen, ob der Leitton nach oben und die Septime nach unten aufgelöst wird, in der Tonart des Zielakkords. In einer Mittelstimme darf der Leitton auch in die Quinte fallen."
     },
     limit: { en: "7 -> 1 up, b7 -> 3 down", de: "Leitton hoch, Septime runter" }
   },
@@ -901,8 +901,8 @@ const RULES = [
     id: "chord-completeness", ensemble: "flex5", severity: "WARN",
     title: { en: "Complete sustained chords (include the 3rd)", de: "Vollständige Akkorde (Terz vorhanden)" },
     desc: {
-      en: "Flags long chords (2+ beats, 4+ voices) that miss their major/minor 3rd and sound hollow (deliberate sus chords are allowed).",
-      de: "Warnt bei langen Akkorden (ab 2 Schlägen, 4+ Stimmen) ohne Terz, die leer klingen (bewusste Sus-Akkorde sind erlaubt)."
+      en: "Flags long chords (2+ beats, 4+ voices) without a 3rd that sound hollow: an open 5th, everyone on one note, or a fuller chord without a 3rd. Deliberate sus chords are allowed.",
+      de: "Warnt bei langen Akkorden (ab 2 Schlägen, 4+ Stimmen) ohne Terz, die leer klingen: leere Quinte, alle auf einem Ton oder ein vollerer Akkord ohne Terz. Bewusste Sus-Akkorde sind erlaubt."
     },
     limit: { en: ">= 2 beats with 3rd", de: "Ab 2 Schlägen mit Terz" }
   },

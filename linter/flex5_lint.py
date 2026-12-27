@@ -32,7 +32,6 @@ from common import (  # noqa: E402
     build_measure_map,
     build_vertical_slices,
     check_chord_completeness,
-    check_doubled_leading_tone,
     check_final_cadence_root,
     check_low_interval_limits,
     check_melody_fidelity_and_handoffs,
@@ -41,6 +40,7 @@ from common import (  # noqa: E402
     check_upper_spacing_holes,
     compile_lilypond,
     extract_voice_events,
+    find_doubled_lines,
     format_loc,
     heavy_beats,
 )
@@ -425,9 +425,9 @@ def lint_midi(
                     )
 
     # Shared theory & voice-leading rules (from linter/common.py)
+    doubled_lines = find_doubled_lines(voice_events, order)
     issues.extend(check_low_interval_limits(slice_records, measures, voice_events, heavy_beats(score, measures)))
-    issues.extend(check_parallel_5ths_8ves(slice_records, order, measures))
-    issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
+    issues.extend(check_parallel_5ths_8ves(slice_records, order, measures, doubled_lines))
     issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, order))
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
@@ -578,7 +578,9 @@ def lint_midi(
             )
 
     issues.extend(
-        check_upper_spacing_holes(slice_records, upper_voices, measures, tune_part_at if tune_known else None)
+        check_upper_spacing_holes(
+            slice_records, upper_voices, measures, "Tuba", doubled_lines, tune_part_at if tune_known else None
+        )
     )
 
     # Tier 3: Homophonic block-chord fatigue (rhythmic-variety)
@@ -697,6 +699,7 @@ def lint_midi(
         "melody_total": melody_total,
         "melody_carriers": melody_carriers,
         "melody_segments": melody_segments,
+        "doubled_lines": doubled_lines,
         "key_map": key_map,
         "measures": measures,
     }
@@ -807,6 +810,14 @@ def main() -> int:
                 print(
                     f"  {format_loc(seg_s, stats['measures']):10s} -> "
                     f"{format_loc(seg_e, stats['measures']):10s} | {v_name:10s} ({cnt} notes)"
+                )
+
+        if args.verbose and stats["doubled_lines"]:
+            print("\nDoubled lines (unison or octaves, 3+ notes):")
+            for v1, v2, start, end, cnt in stats["doubled_lines"]:
+                print(
+                    f"  {format_loc(start, stats['measures']):10s} -> "
+                    f"{format_loc(end, stats['measures']):10s} | {v1} + {v2} ({cnt} notes)"
                 )
 
         if args.verbose and stats["timeline"]:

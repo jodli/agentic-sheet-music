@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 
 from music21 import chord, converter, key, meter, note, pitch
@@ -39,6 +40,7 @@ VoiceEvent = tuple[float, float, float, pitch.Pitch, int]  # (start, end, dur, p
 ActiveMeta = dict[str, tuple[float, float, pitch.Pitch, int]]  # voice -> (note_start, note_dur, pitch, vel)
 SliceRecord = tuple[float, float, ActiveMeta]
 MeasureSpan = tuple[float, float, int]
+DoubledLine = tuple[str, str, float, float, int]  # (part, part, start, end, notes)
 
 
 @dataclass
@@ -322,15 +324,49 @@ def check_low_interval_limits(
     return issues
 
 
+def find_doubled_lines(
+    voice_events: dict[str, list[VoiceEvent]],
+    part_order: list[str],
+    min_notes: int = 3,
+) -> list[DoubledLine]:
+    """Stretches where two parts play the same line in unison or octaves for min_notes or more."""
+    lines: list[DoubledLine] = []
+    for v1, v2 in combinations(part_order, 2):
+        second = {round(ev[0], 3): i for i, ev in enumerate(voice_events[v2])}
+        run: list[tuple[VoiceEvent, int]] = []  # note of v1, index of the matching note in v2
+        for ev in [*voice_events[v1], None]:
+            idx = second.get(round(ev[0], 3)) if ev else None
+            same = idx is not None and voice_events[v2][idx][3].pitchClass == ev[3].pitchClass
+            if same and run and idx == run[-1][1] + 1:
+                run.append((ev, idx))
+                continue
+            if len(run) >= min_notes:
+                end = max(run[-1][0][1], voice_events[v2][run[-1][1]][1])
+                lines.append((v1, v2, run[0][0][0], end, len(run)))
+            run = [(ev, idx)] if same else []
+    return sorted(lines, key=lambda line: line[2])
+
+
 def check_parallel_5ths_8ves(
     slices: list[SliceRecord],
     part_order: list[str],
     measures: list[MeasureSpan],
+    doubled_lines: list[DoubledLine],
+    max_texture: int = 3,
 ) -> list[Issue]:
+    """Parallel fifths and octaves between independent parts in a thin texture.
+
+    Doubled lines and whole chords moving the same way are brass tools, not faults."""
     issues: list[Issue] = []
     for (_s1, e1, m1), (s2, _e2, m2) in zip(slices, slices[1:]):
         if abs(s2 - e1) > 0.05:
             continue
+        if len(m2) > max_texture:
+            continue
+        if len(m1) >= 3 and set(m1) == set(m2):
+            moves = [m2[v][2].midi - m1[v][2].midi for v in m1]
+            if min(moves) > 0 or max(moves) < 0:
+                continue
         loc = format_loc(s2, measures)
         for i, v1 in enumerate(part_order):
             for v2 in part_order[i + 1 :]:
@@ -341,6 +377,8 @@ def check_parallel_5ths_8ves(
                 if p1a.midi == p1b.midi or p2a.midi == p2b.midi:
                     continue
                 if (p1b.midi - p1a.midi) * (p2b.midi - p2a.midi) <= 0:
+                    continue
+                if any(d[:2] == (v1, v2) and d[2] <= s2 <= d[3] for d in doubled_lines):
                     continue
                 d1 = abs(p1a.midi - p2a.midi)
                 d2 = abs(p1b.midi - p2b.midi)
@@ -365,6 +403,8 @@ def check_upper_spacing_holes(
     slices: list[SliceRecord],
     upper_voices: list[str],
     measures: list[MeasureSpan],
+    bass_voice: str,
+    doubled_lines: list[DoubledLine],
     tune_at: Callable[[float], str | None] | None = None,
     min_active_voices: int = 4,
     max_gap: int = 12,
@@ -372,15 +412,27 @@ def check_upper_spacing_holes(
     """Gaps wider than max_gap between neighbouring parts of the harmony.
 
     A tune on top is its own layer and left out. Without tune_at the top part is left out,
-    because it may be the tune."""
+    because it may be the tune. A part doubling the bass line counts as bass."""
     issues: list[Issue] = []
     last_reported: set[tuple[str, int, str, int]] = set()
+    bass_doubles = [
+        (v1 if v2 == bass_voice else v2, start, end)
+        for v1, v2, start, end, _n in doubled_lines
+        if bass_voice in (v1, v2)
+    ]
     for start, _end, meta in slices:
         if len(meta) < min_active_voices:
             last_reported = set()
             continue
         loc = format_loc(start, measures)
-        up = sorted(((v, meta[v][2]) for v in upper_voices if v in meta), key=lambda kv: kv[1].midi)
+        up = sorted(
+            (
+                (v, meta[v][2])
+                for v in upper_voices
+                if v in meta and not any(v == d and d_s <= start <= d_e for d, d_s, d_e in bass_doubles)
+            ),
+            key=lambda kv: kv[1].midi,
+        )
         if up and (tune_at is None or tune_at(start) == up[-1][0]):
             up.pop()
         current_holes: set[tuple[str, int, str, int]] = set()
@@ -480,7 +532,11 @@ def check_tendency_resolution(
                 continue
 
             loc = f"{v_name} {format_loc(s2, measures)}"
-            if p1.pitchClass == lt_pc and p2.midi != p1.midi + 1:
+            # An inner voice may drop from the leading tone to the 5th while the tune takes the tonic
+            last = slice_at(e1 - 1e-3) or m1
+            top_voice = max(last, key=lambda v: last[v][2].midi)
+            inner_drop_to_fifth = v_name != top_voice and p2.midi == p1.midi - 4
+            if p1.pitchClass == lt_pc and p2.midi != p1.midi + 1 and not inner_drop_to_fifth:
                 issues.append(
                     Issue(
                         "WARN",
@@ -520,12 +576,16 @@ def check_chord_completeness(
         if span < min_beats - 1e-4:
             return
         if len(pcs) <= 2:
+            # A 3rd or 6th already has the 3rd in it, only one note or an open 5th/4th is hollow
+            if max(pcs) - min(pcs) not in {0, 5, 7}:
+                return
+            names = "/".join(dict.fromkeys(p.name for p in c_pitches))
             issues.append(
                 Issue(
                     "WARN",
                     "chord-completeness",
                     format_loc(c_start, measures),
-                    f"Sustained {span:.1f}-beat chord (>= {min_voices} voices) has only {len(pcs)} pitch class(es) (missing 3rd)",
+                    f"Sustained {span:.1f}-beat chord (>= {min_voices} voices) is hollow, only {names}: add the 3rd",
                 )
             )
         elif not is_sus_chord(set(pcs)):
