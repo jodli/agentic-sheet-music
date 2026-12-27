@@ -17,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-from music21 import chord, converter, harmony, key, pitch
+from music21 import chord, converter, harmony, key, pitch, tempo
 
 _LINTER_DIR = str(Path(__file__).resolve().parent)
 if _LINTER_DIR not in sys.path:
@@ -65,6 +65,9 @@ SHORT_NAME = {
 # Roles beyond the quintet take their range limits from the role named here, so a profile
 # that overrides "Horn" covers "Horn 2" as well.
 INHERITS = {"Trumpet 3": "Trumpet 2", "Horn 2": "Horn", "Trombone 2": "Trombone"}
+
+# Longest stretch a part plays without a chance to breathe (see brass-endurance)
+BREATH_SECONDS = 10.0
 
 # Practical concert-pitch ranges for community / wind-band brass quintet
 VOICE_RANGES: dict[str, tuple[str, str]] = {
@@ -335,6 +338,18 @@ def lint_midi(
     def bar_len_at(t: float) -> float:
         return next((m_e - m_s for m_s, m_e, _n in measures if m_s - 1e-6 <= t < m_e), 4.0)
 
+    # (offset, quarter notes per minute), for rules that think in seconds; 100 if the score has no tempo
+    tempo_map = sorted({(round(float(mm.getOffsetBySite(score.flatten())), 4), float(mm.getQuarterBPM()))
+                        for mm in score.flatten().getElementsByClass(tempo.MetronomeMark)
+                        if mm.getQuarterBPM()}) or [(0.0, 100.0)]
+
+    def seconds_per_quarter(t: float) -> float:
+        bpm = tempo_map[0][1]
+        for off, mark in tempo_map:
+            if off <= t + 1e-6:
+                bpm = mark
+        return 60.0 / bpm
+
     voice_events, all_boundaries = extract_voice_events(part_map, order)
     key_map = build_key_map(score, voice_events, measures, ly_path)
     issues.extend(check_brass_keys(key_map, measures, (ly_path or midi_path).name))
@@ -385,26 +400,31 @@ def lint_midi(
                     )
                 )
 
-        # Tier 2: Endurance (consecutive sounding stretch without a rest >= 0.5 beats)
-        run_start, run_end = events[0][0], events[0][1]
-        max_run, max_run_start = run_end - run_start, run_start
-        for start, end, _dur, _p, _v in events[1:]:
-            if start - run_end < 0.5:
-                run_end = max(run_end, end)
-            else:
-                if run_end - run_start > max_run:
-                    max_run, max_run_start = run_end - run_start, run_start
-                run_start, run_end = start, end
-        if run_end - run_start > max_run:
-            max_run, max_run_start = run_end - run_start, run_start
-        run_bars = max_run / bar_len_at(max_run_start)
-        if run_bars > 10.0 + 1e-6:
+        # Tier 2: Breathing. Calibrated 2026-12-26 on Scharnagl's "The Story": pads, steady bass notes and
+        # repeated-note figures run for up to 80 s without a written rest (players clip a long note or drop a
+        # repeated one), but no line runs longer than ~7 s without such a chance. A breath chance is a rest
+        # >= 0.5 beat, the end of a note >= 2 beats, or a repeated note; warn above BREATH_SECONDS.
+        worst, worst_start, worst_end = 0.0, 0.0, 0.0
+        run_start, last = events[0][0], events[0]
+        for ev in events[1:] + [None]:
+            chance = ev is None or ev[0] - last[1] >= 0.5 or last[2] >= 2.0 or ev[3].midi == last[3].midi
+            if chance:
+                secs = (last[1] - run_start) * seconds_per_quarter(run_start)
+                if secs > worst:
+                    worst, worst_start, worst_end = secs, run_start, last[1]
+                if ev is not None:
+                    run_start = ev[0]
+            if ev is not None:
+                last = ev
+        if worst > BREATH_SECONDS:
             issues.append(
                 Issue(
                     "WARN",
                     "brass-endurance",
-                    f"{voice_name} {format_loc(max_run_start, measures)}",
-                    f"Plays {run_bars:.1f} consecutive bars without a rest (>= 0.5 beats)",
+                    f"{voice_name} {format_loc(worst_start, measures)}",
+                    f"{worst:.1f} s without a place to breathe (m.{bar_at(worst_start, measures)}-"
+                    f"{bar_at(worst_end - 1e-3, measures)}: no rest of 1/2 beat, no note of 2 beats to clip, no "
+                    f"repeated note to drop); limit {BREATH_SECONDS:g} s",
                 )
             )
 
@@ -529,6 +549,9 @@ def lint_midi(
             leap = abs(p2.midi - p1.midi)
             loc = f"{voice_name} {format_loc(s2, measures)}"
 
+            # Calibrated 2026-12-26 on Scharnagl's "The Story": quick 6ths and octaves between connected
+            # notes are normal (octave = same fingering, daily warm-up); quick 7ths and connected leaps
+            # beyond the octave never occur there (only after a rest).
             if family[voice_name] in {"trumpet", "horn"} and gap <= 0.05:
                 if leap > 12:
                     issues.append(
@@ -536,16 +559,18 @@ def lint_midi(
                             "WARN",
                             "wide-lip-leap",
                             loc,
-                            f"Leap > octave ({p1.nameWithOctave} -> {p2.nameWithOctave}, {leap} semitones)",
+                            f"Leap of more than an octave without a rest ({p1.nameWithOctave} -> {p2.nameWithOctave}, "
+                            f"{leap} semitones): give the player a rest before it or split it",
                         )
                     )
-                elif leap >= 9 and d1 <= 1.0:
+                elif leap in (10, 11) and d1 <= 1.0:
                     issues.append(
                         Issue(
                             "WARN",
                             "wide-lip-leap",
                             loc,
-                            f"Fast wide leap ({p1.nameWithOctave} -> {p2.nameWithOctave}, {leap} semitones)",
+                            f"Quick {'minor' if leap == 10 else 'major'} 7th leap ({p1.nameWithOctave} -> "
+                            f"{p2.nameWithOctave}) from a short note: 7ths are the hardest lip leaps; 6ths and octaves are fine",
                         )
                     )
 
@@ -583,6 +608,24 @@ def lint_midi(
     g4_midi = pitch.Pitch("G4").midi
     last_tpt_cross_sig: tuple[int, int] | None = None
     trombones = [v for v in order if family[v] == "trombone"]
+
+    # horn-buried: a horn boxed in for >= 1 beat. Calibrated 2026-12-26 on Scharnagl's "The Story":
+    # he boxes Part 4 in only on passing notes (<= 0.5 beat), never as a held cluster.
+    boxed: dict[str, list] = {}  # horn -> [start, end, location, description] of the current stretch
+
+    def flush_boxed(hn: str) -> None:
+        run = boxed.pop(hn, None)
+        if run and run[1] - run[0] >= 1.0 - 1e-6:
+            beats = run[1] - run[0]
+            issues.append(
+                Issue(
+                    "WARN",
+                    "horn-buried",
+                    run[2],
+                    f"{run[3]} for {beats:g} beat{'' if beats == 1 else 's'}: a held cluster in the middle register "
+                    "sounds cluttered and hides the horn; passing notes are fine",
+                )
+            )
 
     for start, end, meta in slice_records:
         dur = end - start
@@ -648,21 +691,22 @@ def lint_midi(
             if family[hn] != "horn" or idx == 0 or idx == len(order) - 1:
                 continue
             above, below = order[idx - 1], order[idx + 1]
+            is_boxed = False
             if hn in active and above in active and below in active:
                 hn_p = active[hn]
                 if c4_midi <= hn_p.midi <= g4_midi:
                     up_dist = abs(active[above].midi - hn_p.midi)
                     down_dist = abs(active[below].midi - hn_p.midi)
-                    if 0 < up_dist <= 3 and 0 < down_dist <= 3:
-                        issues.append(
-                            Issue(
-                                "WARN",
-                                "horn-buried",
-                                loc,
-                                f"{hn} ({hn_p.nameWithOctave}) tightly crowded by {SHORT_NAME[above]} "
-                                f"({active[above].nameWithOctave}) and {SHORT_NAME[below]} ({active[below].nameWithOctave})",
-                            )
-                        )
+                    is_boxed = 0 < up_dist <= 3 and 0 < down_dist <= 3
+            if not is_boxed:
+                flush_boxed(hn)
+            elif hn in boxed and abs(boxed[hn][1] - start) <= 0.01:
+                boxed[hn][1] = end
+            else:
+                flush_boxed(hn)
+                boxed[hn] = [start, end, loc,
+                             f"{hn} ({hn_p.nameWithOctave}) boxed in by {SHORT_NAME[above]} "
+                             f"({active[above].nameWithOctave}) and {SHORT_NAME[below]} ({active[below].nameWithOctave})"]
 
         if len(active) >= 3:
             sorted_pitches = sorted(active.values(), key=lambda p: p.midi)
@@ -674,6 +718,9 @@ def lint_midi(
             voice_str = [active[v].nameWithOctave if v in active else "-" for v in reversed(order)]
             if not chord_timeline or chord_timeline[-1][2] != voice_str:
                 chord_timeline.append((loc, symbol, voice_str))
+
+    for hn in list(boxed):
+        flush_boxed(hn)
 
     # Tier 3: Texture variety (tutti ratio <= max_tutti)
     tutti_ratio = (tutti_beats / total_active_beats) if total_active_beats > 0 else 0.0

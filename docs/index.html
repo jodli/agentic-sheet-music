@@ -948,10 +948,10 @@ const RULES = [
     id: "brass-endurance", ensemble: "flex5", severity: "WARN",
     title: { en: "Breathing room & brass endurance", de: "Atempausen & Ausdauer" },
     desc: {
-      en: "Flags any brass part playing more than 10 consecutive bars (counted in the piece's own time signature) without at least a half-beat rest to breathe.",
-      de: "Warnt, wenn ein Bläser mehr als 10 Takte am Stück (in der Taktart des Stücks gezählt) ohne mindestens einen halben Schlag Pause durchspielen muss."
+      en: "Flags a part that plays more than 10 seconds (from the score's tempo at the start of the stretch; 100 quarter notes per minute if the score has none) without a place to breathe: a rest of at least half a beat, the end of a note of 2 beats or longer (the player clips it), or a repeated note (the player drops one). Long pads and steady bass notes without written rests are fine: a professional brass sextet (\"The Story\") writes up to 80 s of them, but never a moving line longer than about 7 s without such a place. Lip fatigue in the high register is covered by high-register-fatigue.",
+      de: "Warnt, wenn eine Stimme mehr als 10 Sekunden (aus dem Tempo der Partitur am Anfang der Stelle; 100 Viertel pro Minute, wenn sie keins hat) ohne Gelegenheit zum Atmen spielt: eine Pause von mindestens einem halben Schlag, das Ende eines Tons von 2 Schlägen oder länger (der Spieler kürzt ihn) oder ein wiederholter Ton (der Spieler lässt einen aus). Lange Flächen und durchgehende Basstöne ohne geschriebene Pause sind in Ordnung: Ein Profi-Blechbläsersextett (\"The Story\") schreibt bis zu 80 s davon, aber nie eine bewegte Linie länger als etwa 7 s ohne solche Gelegenheit. Ermüdung in der Höhe prüft high-register-fatigue."
     },
-    limit: { en: "<= 10 bars nonstop", de: "Max. 10 Takte am Stück" }
+    limit: { en: "<= 10 s without a place to breathe", de: "Max. 10 s ohne Atemgelegenheit" }
   },
   {
     id: "high-register-fatigue", ensemble: "flex5", severity: "WARN",
@@ -966,10 +966,10 @@ const RULES = [
     id: "wide-lip-leap", ensemble: "flex5", severity: "WARN",
     title: { en: "Awkward wide lip leaps", de: "Große Lippensprünge" },
     desc: {
-      en: "Flags leaps larger than an octave, or fast leaps of a major 6th or wider in Trumpet and Horn parts.",
-      de: "Warnt vor Sprüngen über eine Oktave oder schnellen Sprüngen ab einer großen Sexte in Trompete und Horn."
+      en: "In Trumpet and Horn parts, flags leaps of more than an octave between connected notes, and quick 7ths (first note 1 beat or shorter). Quick 6ths and octaves are fine: a professional brass sextet (\"The Story\") uses them freely, but writes 7ths and bigger leaps only after a rest.",
+      de: "Warnt in Trompete und Horn vor Sprüngen über eine Oktave zwischen gebundenen Tönen und vor schnellen Septsprüngen (erster Ton höchstens 1 Schlag). Schnelle Sext- und Oktavsprünge sind in Ordnung: Ein Profi-Blechbläsersextett (\"The Story\") nutzt sie frei, schreibt Septimen und größere Sprünge aber nur nach einer Pause."
     },
-    limit: { en: "<= octave / fast <= 8 st", de: "Max. Oktave / schnell <= kl. 6" }
+    limit: { en: "connected: <= octave, quick: no 7ths", de: "Gebunden: max. Oktave, schnell: keine Septime" }
   },
   {
     id: "trombone-slide-jump", ensemble: "flex5", severity: "WARN",
@@ -1040,10 +1040,10 @@ const RULES = [
     id: "horn-buried", ensemble: "flex5", severity: "WARN",
     title: { en: "Do not crowd the Horn", de: "Horn nicht einquetschen" },
     desc: {
-      en: "Warns when the Horn in its middle register (C4-G4) is tightly boxed in within 3 semitones by both Trumpet 2 and Trombone.",
-      de: "Warnt, wenn das Horn in der Mittellage (C4-G4) von Trompete 2 und Posaune im Abstand von <= 3 Halbtönen eingeklemmt wird."
+      en: "Warns when the Horn in its middle register (C4-G4) stays boxed in within 3 semitones by the parts directly above and below it for 1 beat or longer. Passing notes are fine: a professional brass sextet (\"The Story\") boxes the horn in only in passing, never as a held cluster.",
+      de: "Warnt, wenn das Horn in der Mittellage (C4-G4) 1 Schlag oder länger von den Stimmen direkt darüber und darunter im Abstand von <= 3 Halbtönen eingeklemmt bleibt. Durchgangstöne sind in Ordnung: Ein Profi-Blechbläsersextett (\"The Story\") klemmt das Horn nur im Vorbeigehen ein, nie als liegenden Cluster."
     },
-    limit: { en: "Keep > 3 st clearance", de: "Mehr als 3 Halbtöne Luft" }
+    limit: { en: "No held cluster (>= 1 beat) within 3 st", de: "Kein liegender Cluster (>= 1 Schlag) innerhalb 3 Halbtönen" }
   },
   {
     id: "melody-fidelity", ensemble: "flex5", severity: "ERROR",
