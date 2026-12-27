@@ -29,7 +29,6 @@ from common import (  # noqa: E402
     build_measure_map,
     build_vertical_slices,
     check_chord_completeness,
-    check_doubled_leading_tone,
     check_final_cadence_root,
     check_low_interval_limits,
     check_melody_fidelity_and_handoffs,
@@ -40,6 +39,7 @@ from common import (  # noqa: E402
     bar_at,
     build_key_map,
     extract_voice_events,
+    find_doubled_lines,
     format_key_map,
     format_loc,
     KeySpan,
@@ -565,8 +565,17 @@ def lint_midi(
 
     # Shared theory & voice-leading rules (from linter/common.py)
     issues.extend(check_low_interval_limits(slice_records, measures))
-    issues.extend(check_parallel_5ths_8ves(slice_records, order, measures))
-    issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
+    # Brass pop style (The Story): octave doublings and whole-chord shifts are tools, so parallels
+    # are reported only between independent parts in a thin texture (<= 3 parts).
+    doubled_lines = find_doubled_lines(voice_events, order, min_notes=3)
+    issues.extend(
+        check_parallel_5ths_8ves(
+            slice_records, order, measures, doubled_lines=doubled_lines, skip_block_shifts=True, max_texture=3
+        )
+    )
+    # doubled-leading-tone is off for brass (decided 2026-12-26): every doubling in "The Story" is
+    # deliberate (tune in octaves, 3rd of V going to vi), and a badly resolved leading tone is caught
+    # by tendency-resolution and the parallels rule. barbershop_lint.py still uses it.
     issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, order))
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
@@ -727,7 +736,7 @@ def lint_midi(
                 )
             )
 
-    # Holes inside the harmony layer only: the tune on top is another layer
+    # Holes inside the harmony layer only: the tune on top and parts doubling the bass are other layers
     def tune_part_at(t: float) -> str | None:
         inside = [c for c, s_s, s_e, _n in melody_segments if s_s - 0.05 <= t <= s_e]
         if inside:
@@ -737,7 +746,8 @@ def lint_midi(
     issues.extend(
         check_upper_spacing_holes(
             slice_records, upper_voices, measures, min_active_voices=4, max_gap=12,
-            melody_at=tune_part_at if melody_segments else None, skip_top=not melody_segments,
+            melody_at=tune_part_at if melody_segments else None, bass_voice="Tuba", doubled_lines=doubled_lines,
+            skip_top=not melody_segments,
         )
     )
 
@@ -884,6 +894,7 @@ def lint_midi(
         "melody_total": melody_total,
         "melody_carriers": melody_carriers,
         "melody_segments": melody_segments,
+        "doubled_lines": doubled_lines,
         "key_map": key_map,
         "measures": measures,
     }
@@ -1039,6 +1050,15 @@ def main() -> int:
                 print(
                     f"  {format_loc(seg_s, stats['measures']):10s} -> "
                     f"{format_loc(seg_e, stats['measures']):10s} | {v_name:10s} ({cnt} notes)"
+                )
+
+        if args.verbose and stats.get("doubled_lines"):
+            print("\nDoubled lines (unison/octaves, >= 3 notes):")
+            for upper, lower, d_start, d_end, n_notes, kind in stats["doubled_lines"]:
+                print(
+                    f"  {format_loc(d_start, stats['measures']):10s} -> "
+                    f"{format_loc(d_end, stats['measures']):10s} | {SHORT_NAME[upper]} + {SHORT_NAME[lower]} "
+                    f"{kind} ({n_notes} notes)"
                 )
 
         if args.verbose and stats["timeline"]:

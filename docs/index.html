@@ -865,26 +865,26 @@ const RULES = [
     id: "parallel-5ths-8ves", ensemble: "flex5", severity: "WARN",
     title: { en: "Parallel fifths and octaves", de: "Quinten- und Oktavparallelen" },
     desc: {
-      en: "Flags two voices moving in the same direction in parallel 5ths or 8ves, which makes independent parts temporarily merge.",
-      de: "Meldet zwei Stimmen, die sich parallel in Quinten oder Oktaven bewegen, wodurch die Eigenständigkeit verloren geht."
+      en: "Flags parallel 5ths or 8ves only between independent parts in a thin texture (3 parts or fewer). Doubled lines (unison/octaves for 3+ notes) and whole-chord shifts are brass tools, not errors; doubled lines are listed in the verbose report. Calibrated on Scharnagl's The Story.",
+      de: "Meldet Quinten-/Oktavparallelen nur zwischen eigenständigen Stimmen im dünnen Satz (höchstens 3 Stimmen). Verdopplungen (Unisono/Oktaven ab 3 Tönen) und Rückungen des ganzen Akkords sind Stilmittel; Verdopplungen stehen im ausführlichen Bericht."
     },
-    limit: { en: "No parallel 5th / 8ve", de: "Keine parallele 5 / 8" }
+    limit: { en: "No parallel 5th / 8ve in a texture of <= 3 parts", de: "Keine parallele 5 / 8 im Satz mit <= 3 Stimmen" }
   },
   {
     id: "spacing-hole", ensemble: "flex5", severity: "WARN",
     title: { en: "No hollow spacing gaps", de: "Keine Löcher in den Oberstimmen" },
     desc: {
-      en: "Warns when two adjacent parts of the harmony layer are more than an octave apart during a full chord, leaving a hollow middle. The tune on top is a separate layer and is left out (without a known tune, the top part is left out).",
-      de: "Warnt, wenn zwei benachbarte Stimmen der Harmonieschicht im vollen Akkord mehr als eine Oktave auseinanderliegen. Die Melodie oben ist eine eigene Schicht und zählt nicht (ist die Melodie unbekannt, zählt die oberste Stimme nicht)."
+      en: "Warns when two adjacent parts of the harmony layer are more than an octave apart during a full chord, leaving a hollow middle. The tune on top and parts doubling the bass line in octaves are separate layers and are left out (without a known tune, the top part is left out). Calibrated on Scharnagl's The Story: inside the harmony he voices closely; his wide gaps are tune-over-pad and trombone doubling the tuba.",
+      de: "Warnt, wenn zwei benachbarte Stimmen der Harmonieschicht im vollen Akkord mehr als eine Oktave auseinanderliegen. Die Melodie oben und Stimmen, die den Bass in Oktaven verdoppeln, sind eigene Schichten und zählen nicht (ist die Melodie unbekannt, zählt die oberste Stimme nicht)."
     },
     limit: { en: "Upper gap <= 12 st", de: "Abstand <= Oktave" }
   },
   {
-    id: "doubled-leading-tone", ensemble: "shared", severity: "WARN",
+    id: "doubled-leading-tone", ensemble: "barbershop", severity: "WARN",
     title: { en: "Do not double the leading tone", de: "Leitton nicht verdoppeln" },
     desc: {
-      en: "The 7th scale degree pulls strongly toward the tonic; doubling it in two voices makes intonation fragile and causes parallel octaves.",
-      de: "Der Leitton strebt stark zum Grundton. Wird er verdoppelt, leidet die Intonation und es drohen Oktavparallelen."
+      en: "The 7th scale degree pulls strongly toward the tonic; doubling it in two voices makes intonation fragile and causes parallel octaves. Barbershop only: switched off for brass, where the benchmark (Scharnagl's The Story) doubles it deliberately and tendency-resolution covers bad resolutions.",
+      de: "Der Leitton strebt stark zum Grundton. Wird er verdoppelt, leidet die Intonation und es drohen Oktavparallelen. Nur Barbershop: für Blech abgeschaltet, weil die Referenz (Scharnagls The Story) ihn bewusst verdoppelt und tendency-resolution schlechte Auflösungen abdeckt."
     },
     limit: { en: "Max 1 voice on 7th", de: "Max. 1 Stimme auf Leitton" }
   },
@@ -892,8 +892,8 @@ const RULES = [
     id: "tendency-resolution", ensemble: "flex5", severity: "WARN",
     title: { en: "Resolve tendency tones cleanly", de: "Leitton & Septime sauber auflösen" },
     desc: {
-      en: "On dominant-to-tonic cadences (V to I), checks that the leading tone steps up to the tonic and the 7th steps down. Judged in the key of the chord it lands on, so a dominant before a key change counts in the new key.",
-      de: "Prüft bei Dominante-Tonika-Fortschreitungen, ob der Leitton nach oben und die Septime nach unten aufgelöst wird. Beurteilt in der Tonart des Zielakkords, eine Dominante vor einem Tonartwechsel zählt also schon in der neuen Tonart."
+      en: "On dominant-to-tonic cadences (V to I), checks that the leading tone steps up to the tonic and the 7th steps down. Judged in the key of the chord it lands on, so a dominant before a key change counts in the new key. Exception: a leading tone in an inner voice may fall to the 5th of the tonic (as in Scharnagl's The Story).",
+      de: "Prüft bei Dominante-Tonika-Fortschreitungen, ob der Leitton nach oben und die Septime nach unten aufgelöst wird. Beurteilt in der Tonart des Zielakkords, eine Dominante vor einem Tonartwechsel zählt also schon in der neuen Tonart. Ausnahme: Ein Leitton in einer Mittelstimme darf in die Quinte der Tonika fallen (wie in Scharnagls The Story)."
     },
     limit: { en: "7 -> 1 up, b7 -> 3 down", de: "Leitton hoch, Septime runter" }
   },
@@ -901,8 +901,8 @@ const RULES = [
     id: "chord-completeness", ensemble: "flex5", severity: "WARN",
     title: { en: "Complete sustained chords (include the 3rd)", de: "Vollständige Akkorde (Terz vorhanden)" },
     desc: {
-      en: "Flags long chords (2+ beats, 4+ voices) that miss their major/minor 3rd and sound hollow (deliberate sus chords are allowed).",
-      de: "Warnt bei langen Akkorden (ab 2 Schlägen, 4+ Stimmen) ohne Terz, die leer klingen (bewusste Sus-Akkorde sind erlaubt)."
+      en: "Flags long chords (2+ beats, 4+ voices) that miss their major/minor 3rd and sound hollow: an open 5th, everyone on one note, or a fuller chord without a 3rd (deliberate sus chords are allowed). Two notes a 3rd or 6th apart already contain the 3rd and pass; leaving out the 5th is normal.",
+      de: "Warnt bei langen Akkorden (ab 2 Schlägen, 4+ Stimmen) ohne Terz, die leer klingen: leere Quinte, alle auf einem Ton oder ein vollerer Akkord ohne Terz (bewusste Sus-Akkorde sind erlaubt). Zwei Töne im Terz- oder Sextabstand enthalten die Terz schon und sind in Ordnung; eine fehlende Quinte ist normal."
     },
     limit: { en: ">= 2 beats with 3rd", de: "Ab 2 Schlägen mit Terz" }
   },
