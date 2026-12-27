@@ -892,8 +892,8 @@ const RULES = [
     id: "tendency-resolution", ensemble: "flex5", severity: "WARN",
     title: { en: "Resolve tendency tones cleanly", de: "Leitton & Septime sauber auflösen" },
     desc: {
-      en: "On dominant-to-tonic cadences (V to I), checks that the leading tone steps up to the tonic and the 7th steps down.",
-      de: "Prüft bei Dominante-Tonika-Fortschreitungen, ob der Leitton nach oben und die Septime nach unten aufgelöst wird."
+      en: "On dominant-to-tonic cadences (V to I), checks that the leading tone steps up to the tonic and the 7th steps down. Judged in the key of the chord it lands on, so a dominant before a key change counts in the new key.",
+      de: "Prüft bei Dominante-Tonika-Fortschreitungen, ob der Leitton nach oben und die Septime nach unten aufgelöst wird. Beurteilt in der Tonart des Zielakkords, eine Dominante vor einem Tonartwechsel zählt also schon in der neuen Tonart."
     },
     limit: { en: "7 -> 1 up, b7 -> 3 down", de: "Leitton hoch, Septime runter" }
   },
@@ -939,8 +939,8 @@ const RULES = [
     id: "brass-friendly-key", ensemble: "flex5", severity: "WARN",
     title: { en: "Brass-friendly key signature", de: "Bläserfreundliche Tonart" },
     desc: {
-      en: "Warns when the concert key has more than 1 sharp. Flat keys (Bb, Eb, F, Ab) give Bb instruments clean, natural fingerings.",
-      de: "Warnt bei mehr als 1 Kreuz in klingender Notation. B-Tonarten (B, Es, F, As) liegen für B-Instrumente deutlich besser."
+      en: "Warns for every concert key of the piece (each key change separately) with more than 1 sharp. Flat keys (Bb, Eb, F, Ab) give Bb instruments clean, natural fingerings. Keys come from the key map: key signatures in the score, else the notes.",
+      de: "Warnt für jede klingende Tonart des Stücks (jeden Tonartwechsel einzeln) mit mehr als 1 Kreuz. B-Tonarten (B, Es, F, As) liegen für B-Instrumente deutlich besser. Die Tonarten kommen aus der Tonartenkarte: Vorzeichen der Partitur, sonst die Noten."
     },
     limit: { en: "<= 1 sharp (prefer flats)", de: "Max. 1 Kreuz (besser B)" }
   },
