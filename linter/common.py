@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 
-from music21 import chord, converter, key, meter, note, pitch
+from music21 import chord, converter, key, meter, midi, note, pitch
 
 # LilyPond tonic name -> pitch class (0-11)
 LY_PITCH_CLASS: dict[str, int] = {
@@ -126,6 +126,21 @@ def tonic_at(key_map: list[KeySpan], t: float) -> int:
 
 def bar_at(t: float, measures: list[MeasureSpan]) -> int:
     return next((num for start, _end, num in reversed(measures) if start <= t + 1e-6), 1)
+
+
+def check_empty_parts(midi_path: Path) -> list[Issue]:
+    """music21 drops a part without notes, so look for it in the MIDI tracks. The first track has no notes."""
+    midi_file = midi.MidiFile()
+    midi_file.open(str(midi_path))
+    midi_file.read()
+    midi_file.close()
+    issues: list[Issue] = []
+    for track in midi_file.tracks[1:]:
+        names = [ev.data for ev in track.events if ev.type == midi.MetaEvents.SEQUENCE_TRACK_NAME]
+        if names and not any(ev.isNoteOn() for ev in track.events):
+            name = names[0].decode("utf-8", "replace").strip(" :")
+            issues.append(Issue("ERROR", "empty-part", name, "Part has no notes"))
+    return issues
 
 
 def build_measure_map(score: object) -> list[MeasureSpan]:

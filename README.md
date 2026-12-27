@@ -39,7 +39,16 @@ uv run python linter/flex5_lint.py --energy --sections "1:Intro,5:Verse 1,21:Cho
 
 # Barbershop TTBB quartet
 uv run python linter/barbershop_lint.py -v path/to/quartet.ly
+```
 
-# After changing rules: is everything in the docs?
+## Adding a rule
+
+Every rule needs two things, GitHub checks both on every pull request:
+
+1. an entry in `docs/index.html`, in English and German
+2. a case in `linter/test_rules.py`: a small change to the test score that triggers the rule
+
+```bash
 uv run python linter/docs_lint.py
+uv run python linter/test_rules.py
 ```
