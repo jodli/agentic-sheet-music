@@ -319,17 +319,14 @@ def check_upper_spacing_holes(
     slices: list[SliceRecord],
     upper_voices: list[str],
     measures: list[MeasureSpan],
+    tune_at: Callable[[float], str | None] | None = None,
     min_active_voices: int = 4,
     max_gap: int = 12,
-    melody_at: Callable[[float], str | None] | None = None,
-    skip_top: bool = False,
 ) -> list[Issue]:
-    """Gaps wider than max_gap between neighbouring parts of the harmony layer.
+    """Gaps wider than max_gap between neighbouring parts of the harmony.
 
-    skip_top leaves out the top part when the tune is unknown (it may be the tune).
-
-    With melody_at, the part carrying the tune is left out while it is the top part: the space
-    between a tune and its accompaniment is a layer, not a hole."""
+    A tune on top is its own layer and left out. Without tune_at the top part is left out,
+    because it may be the tune."""
     issues: list[Issue] = []
     last_reported: set[tuple[str, int, str, int]] = set()
     for start, _end, meta in slices:
@@ -337,13 +334,9 @@ def check_upper_spacing_holes(
             last_reported = set()
             continue
         loc = format_loc(start, measures)
-        harmony = [v for v in upper_voices if v in meta]
-        tune = melody_at(start) if melody_at else None
-        if tune in harmony and meta[tune][2].midi == max(meta[v][2].midi for v in harmony):
-            harmony.remove(tune)
-        elif skip_top and melody_at is None and harmony:
-            harmony.remove(max(harmony, key=lambda v: meta[v][2].midi))
-        up = sorted(((v, meta[v][2]) for v in harmony), key=lambda kv: kv[1].midi)
+        up = sorted(((v, meta[v][2]) for v in upper_voices if v in meta), key=lambda kv: kv[1].midi)
+        if up and (tune_at is None or tune_at(start) == up[-1][0]):
+            up.pop()
         current_holes: set[tuple[str, int, str, int]] = set()
         for (v_lo, p_lo), (v_hi, p_hi) in zip(up, up[1:]):
             gap = p_hi.midi - p_lo.midi

@@ -1,19 +1,13 @@
-"""Suggest, bar by bar, which part carries the tune - from the notes alone, as a proposal to confirm.
+"""Guess from the notes alone which part has the tune. Only a suggestion for --tune-part, no rule uses it.
 
-Used by flex5_lint.py when no tune is given (--reference / --tune-part). The suggestion is never
-used by the rules unless the user accepts it, because it is right in roughly 80-95% of bars.
+1. Per bar and part, how tune-like the part is: busy, varied, stepwise, few repeated notes, on top,
+   own rhythm, sounding most of the bar.
+2. A run of RUN intervals that comes back in another part: a tune moves between parts, accompaniment
+   figures stay. Intervals only, so key changes and octaves do not matter.
+3. The best path through the piece, with a penalty for changing the part.
 
-How it decides (tested 2026-12-26 against the known tunes of Scharnagl's sextet "The Story" and a 6/8 pop ballad for quintet:
-94% / 81% of bars right, per-bar clues alone 85% / 55%):
-1. Per bar and part, how tune-like the part is: busy, varied pitches, stepwise, few repeated
-   notes, on top, own rhythm (not the block rhythm of the others), sounding most of the bar.
-2. Recurrence: a run of RUN intervals that also occurs at least MIN_GAP beats away in another
-   part. A tune comes back and moves between parts; accompaniment figures stay in their part.
-   Intervals only, so key changes and octaves do not matter.
-3. One best path through the piece that prefers staying in a part (SWITCH_PENALTY per change).
-The bass part is never a candidate.
-Known misses: a line in the tune's rhythm a third above it, a low tune under a stepwise top line,
-bars of one held note.
+Right in 80-95% of the bars of four known scores. Known misses: a parallel line a third above the
+tune, a low tune under a stepwise top line, bars with one held note.
 """
 
 from __future__ import annotations
@@ -107,12 +101,11 @@ def bar_features(measures, voice_events, slices, candidates) -> dict[int, dict[s
     return feats
 
 
-def suggest_tune(measures, voice_events, slices, order, bass_voice: str | None) -> list[tuple[str, int, int]]:
-    """Stretches (part, first bar, last bar) where the tune probably is; bars nobody but the bass
-    plays in are left out."""
+def suggest_tune(measures, voice_events, slices, order, bass_voice: str) -> str | None:
+    """The best guess in --tune-part format. Bars where the chosen part is silent are left out."""
     candidates = [p for p in order if p != bass_voice]
-    if not candidates or not measures:
-        return []
+    if not candidates:
+        return None
     feats = bar_features(measures, voice_events, slices, candidates)
     bars = [num for _s, _e, num in measures]
     best = {p: (0.0, []) for p in candidates}
@@ -134,9 +127,4 @@ def suggest_tune(measures, voice_events, slices, order, bass_voice: str | None) 
             stretches[-1][2] = num
         else:
             stretches.append([part, num, num])
-    return [tuple(s) for s in stretches]
-
-
-def stretches_to_spec(stretches) -> str:
-    """The --tune-part text for a list of stretches, so a suggestion can be edited and passed back."""
-    return ", ".join(f"{p}:{a}-{b}" if a != b else f"{p}:{a}" for p, a, b in stretches)
+    return ", ".join(f"{p}:{a}-{b}" if a != b else f"{p}:{a}" for p, a, b in stretches) or None
