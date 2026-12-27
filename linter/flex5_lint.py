@@ -17,13 +17,14 @@ import re
 import sys
 from pathlib import Path
 
-from music21 import chord, converter, harmony, key, pitch
+from music21 import chord, converter, harmony, key, pitch, tempo
 
 _LINTER_DIR = str(Path(__file__).resolve().parent)
 if _LINTER_DIR not in sys.path:
     sys.path.insert(0, _LINTER_DIR)
 
 from tune_detect import stretches_to_spec, suggest_tune  # noqa: E402
+from energy import energy_rows, format_energy, midi_programs  # noqa: E402
 from common import (  # noqa: E402
     Issue,
     build_measure_map,
@@ -413,6 +414,7 @@ def lint_midi(
     max_tutti: float = 0.75,
     roles: list[str] | None = None,
     tune_spec: str | None = None,
+    sections: list[tuple[int, str]] | None = None,
 ) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
@@ -434,6 +436,18 @@ def lint_midi(
     # Bar length (quarters) at offset t: rules count in real bars, so 6/8 and 3/4 count right
     def bar_len_at(t: float) -> float:
         return next((m_e - m_s for m_s, m_e, _n in measures if m_s - 1e-6 <= t < m_e), 4.0)
+
+    # (offset, quarter notes per minute), for rules that think in seconds; 100 if the score has no tempo
+    tempo_map = sorted({(round(float(mm.getOffsetBySite(score.flatten())), 4), float(mm.getQuarterBPM()))
+                        for mm in score.flatten().getElementsByClass(tempo.MetronomeMark)
+                        if mm.getQuarterBPM()}) or [(0.0, 100.0)]
+
+    def seconds_per_quarter(t: float) -> float:
+        bpm = tempo_map[0][1]
+        for off, mark in tempo_map:
+            if off <= t + 1e-6:
+                bpm = mark
+        return 60.0 / bpm
 
     voice_events, all_boundaries = extract_voice_events(part_map, order)
     key_map = build_key_map(score, voice_events, measures, ly_path)
@@ -954,6 +968,14 @@ def lint_midi(
                 )
             )
 
+    # Energy report (information only): the shape of the piece, section by section
+    track_programs = midi_programs(midi_path)
+    programs = {v: track_programs.get(part_map[v].partName or "",
+                                      getattr(part_map[v].getInstrument(returnDefault=False), "midiProgram", None))
+                for v in order}
+    energy = energy_rows(measures, voice_events, slice_records, order, seconds_per_quarter, bass_drops,
+                         programs, from_lilypond=ly_path is not None, starts=sections)
+
     # Tier 3: Orchestration metrics (harmonic fullness, workload balance, rhythmic independence)
     harmonic_fullness = (full_harmony_beats / total_active_beats) if total_active_beats > 0 else 0.0
     if total_active_beats > 0 and harmonic_fullness < 0.60:
@@ -1037,6 +1059,8 @@ def lint_midi(
         "note_counts": note_counts,
         "workload_balance": workload_balance,
         "bass_drops": bass_drops,
+        "energy": energy,
+        "sections_given": bool(sections),
         "rhythmic_independence": rhythmic_independence,
         "tune_known": tune_known,
         "tune_source": tune_source,
@@ -1105,6 +1129,15 @@ def main() -> int:
         help="Never ask where the tune is, even in a terminal (asked only when neither option is given)",
     )
     parser.add_argument(
+        "--energy", action="store_true",
+        help="Print the energy report: parts, fullness, notes per second, dynamics, top note and bass per section (also with -v)",
+    )
+    parser.add_argument(
+        "--sections",
+        help="Start bars of the sections for the energy report, optionally named, e.g. \"1,5:Verse 1,18:Chorus\" "
+             "(default: every 4 bars); sections longer than 8 bars are shown in 4-bar phrases",
+    )
+    parser.add_argument(
         "--flex-safe",
         action="store_true",
         help="Enforce stricter Flex-5 cross-instrument substitution ranges and articulation rules",
@@ -1124,6 +1157,13 @@ def main() -> int:
     )
     args = parser.parse_args()
     roles = [r.strip() for r in args.roles.split(",")] if args.roles else None
+    sections = None
+    if args.sections:
+        try:
+            sections = [(int(tok.split(":", 1)[0]), tok.split(":", 1)[1].strip() if ":" in tok else "")
+                        for tok in args.sections.replace(";", ",").split(",") if tok.strip()]
+        except ValueError:
+            parser.error(f"--sections takes start bars, optionally named, e.g. \"1,5:Verse 1,18:Chorus\" (got {args.sections!r})")
 
     target = Path(args.score).resolve()
     out_dir = target.parent.parent / "build"
@@ -1153,7 +1193,7 @@ def main() -> int:
                 ref_midi = ref_path
         found, st = lint_midi(
             midi_path, ref_midi, ly_path=ly_path, flex_safe=args.flex_safe,
-            max_tutti=args.max_tutti, roles=roles, tune_spec=tune_part,
+            max_tutti=args.max_tutti, roles=roles, tune_spec=tune_part, sections=sections,
         )
         return ref_errors + found, st
 
@@ -1200,6 +1240,12 @@ def main() -> int:
             print(f"  Player workload balance:     {stats['workload_balance']:.2f} ({nc_str})")
             indep = stats["rhythmic_independence"]
             print(f"  Rhythmic independence:       {f'{indep:.0%}' if indep is not None else 'n/a'} ({ind_str})")
+
+        if (args.verbose or args.energy) and stats.get("energy"):
+            how = "sections as given" if stats["sections_given"] else "every 4 bars"
+            print(f"\nEnergy by section ({how}; information only):")
+            for line in format_energy(stats["energy"], len(stats["roles"])):
+                print(line)
 
         if args.verbose and stats.get("bass_drops"):
             print("\nBass drops (Tuba rests while chords sound):")
