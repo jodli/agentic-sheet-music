@@ -11,7 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from music21 import chord, converter, harmony, key, pitch
+from music21 import chord, converter, harmony, pitch
 
 _LINTER_DIR = str(Path(__file__).resolve().parent)
 if _LINTER_DIR not in sys.path:
@@ -19,6 +19,10 @@ if _LINTER_DIR not in sys.path:
 
 from common import (  # noqa: E402
     Issue,
+    KeySpan,
+    MeasureSpan,
+    bar_at,
+    build_key_map,
     build_measure_map,
     build_vertical_slices,
     check_chord_completeness,
@@ -30,12 +34,8 @@ from common import (  # noqa: E402
     check_tendency_resolution,
     check_upper_spacing_holes,
     compile_lilypond,
-    bar_at,
-    build_key_map,
     extract_voice_events,
-    format_key_map,
     format_loc,
-    KeySpan,
 )
 
 PART_ORDER = ["Trumpet 1", "Trumpet 2", "Horn", "Trombone", "Tuba"]
@@ -73,27 +73,17 @@ TBN_POS_1_2 = {
 TBN_POS_6_7 = {40, 41, 47, 48}  # E2 (7th), F2 (6th), B2 (7th), C3 (6th)
 
 
-def check_brass_keys(key_map: list[KeySpan], measures, where: str) -> list[Issue]:
-    """Every key of the piece with more than one sharp: flat keys (Bb, Eb, F, Ab) suit brass better.
-
-    One finding per key span; where names the score when the piece has only one key."""
-    issues: list[Issue] = []
-    for span in key_map:
-        sharps = span.sharps
-        if sharps is None:  # key found from the notes: "Bb major" -> music21 "B-"
-            tonic = span.name.split()[0]
-            sharps = key.Key(tonic[0] + tonic[1:].replace("b", "-"), span.mode).sharps
-        if sharps > 1:
-            loc = where if len(key_map) == 1 else f"m.{bar_at(span.start, measures)}"
-            issues.append(
-                Issue(
-                    "WARN",
-                    "brass-friendly-key",
-                    loc,
-                    f"Concert key {span.name} has {sharps} sharps; flat keys (Bb, Eb, F, Ab) suit brass better",
-                )
-            )
-    return issues
+def check_brass_keys(key_map: list[KeySpan], measures: list[MeasureSpan]) -> list[Issue]:
+    return [
+        Issue(
+            "WARN",
+            "brass-friendly-key",
+            f"m.{bar_at(k.start, measures)}",
+            f"Concert key {k.name} has {k.sharps} sharps; flat keys (Bb, Eb, F, Ab) suit brass better",
+        )
+        for k in key_map
+        if k.sharps > 1
+    ]
 
 
 def match_part_name(name: str, fallback: str) -> str:
@@ -114,7 +104,6 @@ def match_part_name(name: str, fallback: str) -> str:
 def lint_midi(
     midi_path: Path,
     ref_midi_path: Path | None = None,
-    ly_path: Path | None = None,
     flex_safe: bool = False,
     max_tutti: float = 0.75,
 ) -> tuple[list[Issue], dict[str, object]]:
@@ -140,8 +129,8 @@ def lint_midi(
         return next((m_e - m_s for m_s, m_e, _n in measures if m_s - 1e-6 <= t < m_e), 4.0)
 
     voice_events, all_boundaries = extract_voice_events(part_map, PART_ORDER)
-    key_map = build_key_map(score, voice_events, measures, ly_path)
-    issues.extend(check_brass_keys(key_map, measures, (ly_path or midi_path).name))
+    key_map = build_key_map(score)
+    issues.extend(check_brass_keys(key_map, measures))
     slice_records = build_vertical_slices(voice_events, all_boundaries, PART_ORDER)
 
     # Per-voice range, endurance, and brass mechanics checks
@@ -587,21 +576,12 @@ def lint_midi(
     # Accompaniment rhythmic independence: average Jaccard distance between each part's
     # non-melody onset grid and the active melody onset grid (restricted to bars where
     # that part plays accompaniment, quantized to 1/16 beat).
-    def onset_measure(t: float) -> int:
-        m_num = 1
-        for m_start, _m_end, num in measures:
-            if t + 1e-6 >= m_start:
-                m_num = num
-            else:
-                break
-        return m_num
-
     melody_onsets_by_bar: dict[int, set[int]] = {}
     accomp_onsets_by_bar: dict[str, dict[int, set[int]]] = {v: {} for v in PART_ORDER}
     for v_name in PART_ORDER:
         for start, _end, _dur, _p, _vel in voice_events[v_name]:
             q = round(start * 16)
-            bar = onset_measure(start)
+            bar = bar_at(start, measures)
             if v_name == active_melody_voice(start):
                 melody_onsets_by_bar.setdefault(bar, set()).add(q)
             else:
@@ -672,10 +652,8 @@ def main() -> int:
     target = Path(args.score).resolve()
     out_dir = target.parent.parent / "build"
     all_issues: list[Issue] = []
-    ly_path: Path | None = None
 
     if target.suffix == ".ly":
-        ly_path = target
         midi_path, compile_issues = compile_lilypond(target, out_dir)
         all_issues.extend(compile_issues)
         if not midi_path.exists():
@@ -699,7 +677,6 @@ def main() -> int:
     lint_issues, stats = lint_midi(
         midi_path,
         ref_midi,
-        ly_path=ly_path,
         flex_safe=args.flex_safe,
         max_tutti=args.max_tutti,
     )
@@ -720,8 +697,7 @@ def main() -> int:
                 f"Melody fidelity: {stats['melody_matched']}/{stats['melody_total']} ({carriers})"
             )
         print(" | ".join(summary_parts))
-        key_lines = format_key_map(stats["key_map"], stats["measures"])
-        print("Keys: " + "\n      ".join(key_lines))
+        print("Keys: " + ", ".join(f"{k.name} from m.{bar_at(k.start, stats['measures'])}" for k in stats["key_map"]))
 
         if args.verbose and stats.get("note_counts"):
             nc_str = ", ".join(f"{k}:{v}" for k, v in stats["note_counts"].items())

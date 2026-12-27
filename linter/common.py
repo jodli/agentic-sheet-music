@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -89,205 +88,41 @@ def compile_lilypond(ly_path: Path, out_dir: Path) -> tuple[Path, list[Issue]]:
     return midi_path, issues
 
 
-def parse_ly_key(ly_path: Path | None) -> tuple[int, str, str] | None:
-    """Return (tonic_pc, mode, ly_tonic_name) from the first \\key declaration in a .ly file."""
-    if ly_path is None or not ly_path.exists() or ly_path.suffix != ".ly":
-        return None
-    text = ly_path.read_text(encoding="utf-8")
-    match = re.search(r"\\key\s+([a-z]+)\s+\\(major|minor)", text)
-    if not match:
-        return None
-    tonic_name, mode = match.group(1), match.group(2)
-    tonic_pc = LY_PITCH_CLASS.get(tonic_name)
-    if tonic_pc is None:
-        return None
-    return tonic_pc, mode, tonic_name
-
-
-def detect_key(score: object, ly_path: Path | None = None) -> tuple[int, str]:
-    parsed = parse_ly_key(ly_path)
-    if parsed is not None:
-        return parsed[0], parsed[1]
-    analyzed = score.analyze("key")
-    return analyzed.tonic.pitchClass, analyzed.mode
-
-
-# ---------------------------------------------------------------------------
-# Key map: which key applies where (a piece may change key)
-# ---------------------------------------------------------------------------
-
-# Krumhansl-Kessler key profiles, index 0 = tonic
-KK_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
-KK_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
-# Spelling of a key found from the notes alone (no key signature to go by)
-MAJOR_NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
-MINOR_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"]
-
-
 @dataclass
 class KeySpan:
     start: float  # offset in quarters, inclusive
-    end: float  # offset in quarters, exclusive
     tonic_pc: int
-    mode: str  # "major" | "minor"
     name: str  # e.g. "Db major"
-    source: str  # where it comes from, shown in the report
-    sharps: int | None = None  # key signature, if there is one
+    sharps: int
 
 
-def tonic_at(keys: int | list[KeySpan], t: float) -> int:
-    """Tonic pitch class at offset t: keys is a fixed tonic or a key map."""
-    if isinstance(keys, int):
-        return keys
-    return key_at(keys, t).tonic_pc
+def build_key_map(score: object) -> list[KeySpan]:
+    """Which key applies from where, from the key signatures in the score.
 
+    LilyPond writes every \\key with its mode into the MIDI. A MIDI file without key
+    signatures gets one key, guessed from all its notes."""
+    signatures: dict[float, key.Key] = {}
+    for ks in score.recurse().getElementsByClass(key.KeySignature):
+        found = ks if isinstance(ks, key.Key) else ks.asKey("major")
+        signatures.setdefault(round(float(ks.getOffsetInHierarchy(score)), 4), found)
+    if not signatures:
+        signatures[0.0] = score.analyze("key")
 
-def key_at(key_map: list[KeySpan], t: float) -> KeySpan:
-    for span in key_map:
-        if span.start - 1e-6 <= t < span.end - 1e-6:
-            return span
-    return key_map[-1] if t >= key_map[-1].start else key_map[0]
-
-
-def _pc_profile(voice_events: dict[str, list[VoiceEvent]], start: float, end: float) -> list[float]:
-    """Sounding time per pitch class between start and end."""
-    prof = [0.0] * 12
-    for events in voice_events.values():
-        for s, e, _d, p, _v in events:
-            overlap = min(e, end) - max(s, start)
-            if overlap > 0:
-                prof[p.pitchClass] += overlap
-    return prof
-
-
-def _key_fit(prof: list[float], tonic_pc: int, mode: str) -> float:
-    """Correlation of a pitch-class profile with the key profile of tonic_pc / mode (-1..1)."""
-    ref = KK_MAJOR if mode == "major" else KK_MINOR
-    xs = [prof[(tonic_pc + i) % 12] for i in range(12)]
-    mx, my = sum(xs) / 12, sum(ref) / 12
-    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ref))
-    sxx = sum((x - mx) ** 2 for x in xs)
-    syy = sum((y - my) ** 2 for y in ref)
-    return sxy / (sxx * syy) ** 0.5 if sxx > 0 and syy > 0 else 0.0
-
-
-def _signature_name(sharps: int, mode: str) -> str:
-    tonic = key.KeySignature(sharps).asKey(mode).tonic.name.replace("-", "b")
-    return f"{tonic} {mode}"
-
-
-def _ly_to_music21(ly_name: str) -> str:
-    """LilyPond note name (Dutch) to music21: 'ges' -> 'G-', 'cis' -> 'C#', 'as' -> 'A-', 'es' -> 'E-'."""
-    step, rest, acc = ly_name[0].upper(), ly_name[1:], ""
-    while rest:
-        if rest.startswith("is"):
-            acc, rest = acc + "#", rest[2:]
-        elif rest.startswith("es"):
-            acc, rest = acc + "-", rest[2:]
-        elif rest == "s":  # as, es
-            acc, rest = acc + "-", ""
-        else:
-            break
-    return step + acc
-
-
-def bar_at(t: float, measures: list[MeasureSpan]) -> int:
-    bar = measures[0][2] if measures else 1
-    for m_start, _m_end, num in measures:
-        if t + 1e-6 >= m_start:
-            bar = num
-        else:
-            break
-    return bar
-
-
-def build_key_map(
-    score: object,
-    voice_events: dict[str, list[VoiceEvent]],
-    measures: list[MeasureSpan],
-    ly_path: Path | None = None,
-    mode_margin: float = 0.05,
-    window_bars: int = 8,
-    min_bars: int = 4,
-) -> list[KeySpan]:
-    """Which key applies where.
-
-    1. Key signatures in the score (LilyPond writes every \\key into its MIDI). Within each
-       signature the notes decide between the stated mode and the relative major/minor; the
-       other mode wins only when it fits clearly better (by mode_margin).
-    2. No key signatures: the first \\key of the .ly file, if there is one.
-    3. Otherwise the notes alone, judged over windows of window_bars bars; a key must last
-       at least min_bars bars to count."""
-    piece_end = max((e for evs in voice_events.values() for _s, e, _d, _p, _v in evs), default=0.0)
-    found: dict[float, tuple[int, str]] = {}
-    for part in getattr(score, "parts", []):
-        for ks in part.flatten().getElementsByClass(key.KeySignature):
-            off = round(float(ks.offset), 3)
-            found.setdefault(off, (ks.sharps, getattr(ks, "mode", None) or "major"))
-    signatures: list[tuple[float, int, str]] = []
-    for off, (sharps, mode) in sorted(found.items()):
-        if not signatures or signatures[-1][1] != sharps:
-            signatures.append((off, sharps, mode))
-    if signatures:
-        signatures[0] = (0.0, signatures[0][1], signatures[0][2])
-        spans: list[KeySpan] = []
-        for i, (off, sharps, stated) in enumerate(signatures):
-            end = signatures[i + 1][0] if i + 1 < len(signatures) else max(piece_end, off + 1)
-            major_pc = key.KeySignature(sharps).asKey("major").tonic.pitchClass
-            pcs = {"major": major_pc, "minor": (major_pc + 9) % 12}
-            other = "minor" if stated == "major" else "major"
-            prof = _pc_profile(voice_events, off, end)
-            mode, source = stated, "key signature"
-            if _key_fit(prof, pcs[other], other) > _key_fit(prof, pcs[stated], stated) + mode_margin:
-                mode, source = other, f"key signature; {other} from the notes"
-            spans.append(KeySpan(off, end, pcs[mode], mode, _signature_name(sharps, mode), source, sharps))
-        return spans
-
-    parsed = parse_ly_key(ly_path)
-    if parsed is not None:
-        tonic_pc, mode, ly_name = parsed
-        ly_key = key.Key(_ly_to_music21(ly_name), mode)  # keep the .ly spelling: ges major is not F# major
-        name = f"{ly_key.tonic.name.replace('-', 'b')} {mode}"
-        return [KeySpan(0.0, max(piece_end, 1.0), tonic_pc, mode, name, "first \\key in the .ly", ly_key.sharps)]
-
-    # Notes only: best key per bar over a window centred on it, then smoothed
-    bars = measures or [(0.0, max(piece_end, 1.0), 1)]
-    per_bar: list[tuple[int, str]] = []
-    half = window_bars // 2
-    for idx in range(len(bars)):
-        w_start = bars[max(0, idx - half)][0]
-        w_end = bars[min(len(bars) - 1, idx + half - 1)][1]
-        prof = _pc_profile(voice_events, w_start, w_end)
-        per_bar.append(max(((pc, m) for pc in range(12) for m in ("major", "minor")), key=lambda k: _key_fit(prof, *k)))
-    runs: list[list] = []  # [first bar index, last bar index, (pc, mode)]
-    for idx, k in enumerate(per_bar):
-        if runs and runs[-1][2] == k:
-            runs[-1][1] = idx
-        else:
-            runs.append([idx, idx, k])
-    merged: list[list] = []
-    for run in runs:
-        if merged and (run[1] - run[0] + 1 < min_bars or merged[-1][2] == run[2]):
-            merged[-1][1] = run[1]
-        else:
-            merged.append(run)
-    if len(merged) > 1 and merged[0][1] - merged[0][0] + 1 < min_bars:
-        merged[1][0] = merged[0][0]
-        merged.pop(0)
-    spans = []
-    for first, last, (pc, mode) in merged:
-        names = MAJOR_NAMES if mode == "major" else MINOR_NAMES
-        spans.append(KeySpan(bars[first][0], bars[last][1], pc, mode, f"{names[pc]} {mode}", "notes"))
+    spans: list[KeySpan] = []
+    for start, k in sorted(signatures.items()):
+        name = f"{k.tonic.name.replace('-', 'b')} {k.mode}"
+        if not spans or spans[-1].name != name:
+            spans.append(KeySpan(start, k.tonic.pitchClass, name, k.sharps))
     return spans
 
 
-def format_key_map(key_map: list[KeySpan], measures: list[MeasureSpan]) -> list[str]:
-    lines = []
-    for span in key_map:
-        first = bar_at(span.start, measures)
-        last = bar_at(max(span.start, span.end - 1e-3), measures)
-        lines.append(f"{span.name:10s} m.{first}-{last} ({span.source})")
-    return lines
+def tonic_at(key_map: list[KeySpan], t: float) -> int:
+    """Tonic pitch class at offset t."""
+    return next((k.tonic_pc for k in reversed(key_map) if k.start <= t + 1e-6), key_map[0].tonic_pc)
+
+
+def bar_at(t: float, measures: list[MeasureSpan]) -> int:
+    return next((num for start, _end, num in reversed(measures) if start <= t + 1e-6), 1)
 
 
 def build_measure_map(score: object) -> list[MeasureSpan]:
@@ -515,18 +350,17 @@ def check_upper_spacing_holes(
 
 def check_doubled_leading_tone(
     slices: list[SliceRecord],
-    keys: int | list[KeySpan],
+    key_map: list[KeySpan],
     measures: list[MeasureSpan],
     min_voices: int = 3,
 ) -> list[Issue]:
-    """Leading tone in two or more parts at once; keys is a fixed tonic or a key map."""
     issues: list[Issue] = []
     last_sig: tuple[tuple[str, ...], tuple[int, ...]] | None = None
     for start, _end, meta in slices:
         if len(meta) < min_voices:
             last_sig = None
             continue
-        lt_pc = (tonic_at(keys, start) - 1) % 12
+        lt_pc = (tonic_at(key_map, start) - 1) % 12
         lt_voices = tuple(v for v, m in meta.items() if m[2].pitchClass == lt_pc)
         if len(lt_voices) >= 2:
             pitches_sig = tuple(meta[v][2].midi for v in lt_voices)
@@ -549,7 +383,7 @@ def check_doubled_leading_tone(
 def check_tendency_resolution(
     voice_events: dict[str, list[VoiceEvent]],
     slices: list[SliceRecord],
-    keys: int | list[KeySpan],
+    key_map: list[KeySpan],
     bass_voice: str,
     measures: list[MeasureSpan],
     part_order: list[str],
@@ -557,8 +391,8 @@ def check_tendency_resolution(
 ) -> list[Issue]:
     """Check leading-tone and dominant-7th resolution on V/V7 -> I progressions.
 
-    keys is a fixed tonic or a key map; a move is judged in the key of the chord it lands on,
-    so a dominant just before a key change counts in the new key."""
+    A move is judged in the key of the chord it lands on, so a dominant just before a key
+    change counts in the new key."""
     issues: list[Issue] = []
 
     def slice_at(t: float) -> ActiveMeta | None:
@@ -579,7 +413,7 @@ def check_tendency_resolution(
             if not m1 or not m2 or bass_voice not in m2:
                 continue
             # Check only resolutions landing on a tonic chord (bass = tonic of the key there)
-            tonic_pc = tonic_at(keys, s2)
+            tonic_pc = tonic_at(key_map, s2)
             lt_pc = (tonic_pc - 1) % 12
             dom_pc = (tonic_pc + 7) % 12
             dom7_pc = (tonic_pc + 5) % 12

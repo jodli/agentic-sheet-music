@@ -17,12 +17,12 @@ if _LINTER_DIR not in sys.path:
 
 from common import (  # noqa: E402
     Issue,
+    build_key_map,
     build_measure_map,
     build_vertical_slices,
     check_doubled_leading_tone,
     check_final_cadence_root,
     compile_lilypond,
-    detect_key,
     extract_voice_events,
     format_loc,
 )
@@ -55,7 +55,7 @@ def is_barbershop_dom7(pitches: list[pitch.Pitch]) -> bool:
     return False
 
 
-def lint_midi(midi_path: Path, ly_path: Path | None = None) -> tuple[list[Issue], dict[str, object]]:
+def lint_midi(midi_path: Path) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
     issues: list[Issue] = []
@@ -73,7 +73,7 @@ def lint_midi(midi_path: Path, ly_path: Path | None = None) -> tuple[list[Issue]
         part_map[matched] = part
 
     measures = build_measure_map(score)
-    tonic_pc, _mode = detect_key(score, ly_path)
+    key_map = build_key_map(score)
     voice_events, all_boundaries = extract_voice_events(part_map, PART_ORDER)
     slice_records = build_vertical_slices(voice_events, all_boundaries, PART_ORDER)
 
@@ -137,7 +137,7 @@ def lint_midi(midi_path: Path, ly_path: Path | None = None) -> tuple[list[Issue]
                 )
 
     # 2. Shared checks (final cadence root, doubled leading tone)
-    issues.extend(check_doubled_leading_tone(slice_records, tonic_pc, measures, min_voices=4))
+    issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=4))
     issues.extend(check_final_cadence_root(slice_records, "Bass", min_voices=4))
 
     # 3. Vertical slice analysis (BHS voicing, close spacing, minor-2nd clashes, dom7 ratio)
@@ -252,10 +252,8 @@ def main() -> int:
 
     target = Path(args[0]).resolve()
     all_issues: list[Issue] = []
-    ly_path: Path | None = None
 
     if target.suffix == ".ly":
-        ly_path = target
         out_dir = target.parent.parent / "build"
         midi_path, compile_issues = compile_lilypond(target, out_dir)
         all_issues.extend(compile_issues)
@@ -266,7 +264,7 @@ def main() -> int:
     else:
         midi_path = target
 
-    lint_issues, stats = lint_midi(midi_path, ly_path=ly_path)
+    lint_issues, stats = lint_midi(midi_path)
     all_issues.extend(lint_issues)
 
     print(f"=== Barbershop Lint: {target.name} ===")
