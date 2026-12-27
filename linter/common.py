@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -485,7 +486,15 @@ def check_upper_spacing_holes(
     measures: list[MeasureSpan],
     min_active_voices: int = 4,
     max_gap: int = 12,
+    melody_at: Callable[[float], str | None] | None = None,
+    skip_top: bool = False,
 ) -> list[Issue]:
+    """Gaps wider than max_gap between neighbouring parts of the harmony layer.
+
+    skip_top leaves out the top part when the tune is unknown (it may be the tune).
+
+    With melody_at, the part carrying the tune is left out while it is the top part: the space
+    between a tune and its accompaniment is a layer, not a hole."""
     issues: list[Issue] = []
     last_reported: set[tuple[str, int, str, int]] = set()
     for start, _end, meta in slices:
@@ -493,7 +502,13 @@ def check_upper_spacing_holes(
             last_reported = set()
             continue
         loc = format_loc(start, measures)
-        up = sorted(((v, meta[v][2]) for v in upper_voices if v in meta), key=lambda kv: kv[1].midi)
+        harmony = [v for v in upper_voices if v in meta]
+        tune = melody_at(start) if melody_at else None
+        if tune in harmony and meta[tune][2].midi == max(meta[v][2].midi for v in harmony):
+            harmony.remove(tune)
+        elif skip_top and melody_at is None and harmony:
+            harmony.remove(max(harmony, key=lambda v: meta[v][2].midi))
+        up = sorted(((v, meta[v][2]) for v in harmony), key=lambda kv: kv[1].midi)
         current_holes: set[tuple[str, int, str, int]] = set()
         for (v_lo, p_lo), (v_hi, p_hi) in zip(up, up[1:]):
             gap = p_hi.midi - p_lo.midi
@@ -717,16 +732,23 @@ def check_melody_fidelity_and_handoffs(
     melody_total = len(ref_notes)
 
     note_candidates: list[list[tuple[str, int]]] = []
+    prev_ref: tuple[float, float, int] | None = None  # (start, end, midi) of the previous reference note
     for rn in ref_notes:
         r_start = round(float(rn.offset), 4)
+        r_end = round(r_start + float(rn.quarterLength), 4)
         r_midi = rn.pitch.midi
+        # A reference written from notation may keep a tie as two notes; the score's MIDI holds one.
+        tied_on = prev_ref is not None and prev_ref[2] == r_midi and abs(prev_ref[1] - r_start) <= 0.05
         cands: list[tuple[str, int]] = []
         for v_name in part_order:
-            for s, _e, _d, p, _vel in voice_events[v_name]:
-                if abs(s - r_start) <= 0.05 and abs(p.midi - r_midi) in {0, 12}:
+            for s, e, _d, p, _vel in voice_events[v_name]:
+                attacked = abs(s - r_start) <= 0.05
+                held_through = tied_on and s <= prev_ref[0] + 0.05 and e >= r_start + 0.05
+                if (attacked or held_through) and abs(p.midi - r_midi) in {0, 12}:
                     cands.append((v_name, abs(p.midi - r_midi)))
                     break
         note_candidates.append(cands)
+        prev_ref = (r_start, r_end, r_midi)
         if cands:
             melody_matched += 1
         else:
