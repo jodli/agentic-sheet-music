@@ -1,8 +1,7 @@
 """Flex 5 Brass Quintet music theory and playability linter (LilyPond + music21).
 
-Built for the quintet (Trumpet 1, Trumpet 2, Horn, Trombone, Tuba) and also takes bigger
-brass groups: up to Trumpet 1-3, Horn 1-2, Trombone 1-2 and Tuba (e.g. a sextet with three
-trumpets). Roles come from the part names (see guess_role), or from --roles.
+Also takes bigger brass groups, up to Trumpet 1-3, Horn 1-2, Trombone 1-2 and Tuba. Roles
+come from the part names or from --roles.
 
 Usage:
     uv run python linter/flex5_lint.py scores/flex-song-quintet.ly
@@ -49,20 +48,9 @@ PART_ORDER = ["Trumpet 1", "Trumpet 2", "Horn", "Trombone", "Tuba"]
 
 # Every role the linter knows, top to bottom. A score uses any of them, each at most once.
 ROLE_ORDER = ["Trumpet 1", "Trumpet 2", "Trumpet 3", "Horn", "Horn 2", "Trombone", "Trombone 2", "Tuba"]
-ROLE_FAMILY = {
-    "Trumpet 1": "trumpet", "Trumpet 2": "trumpet", "Trumpet 3": "trumpet",
-    "Horn": "horn", "Horn 2": "horn",
-    "Trombone": "trombone", "Trombone 2": "trombone",
-    "Tuba": "tuba",
-}
-SHORT_NAME = {
-    "Trumpet 1": "Tpt 1", "Trumpet 2": "Tpt 2", "Trumpet 3": "Tpt 3",
-    "Horn": "Horn", "Horn 2": "Horn 2",
-    "Trombone": "Tbn", "Trombone 2": "Tbn 2",
-    "Tuba": "Tuba",
-}
-# Roles beyond the quintet take their range limits from the role named here, so a profile
-# that overrides "Horn" covers "Horn 2" as well.
+ROLE_FAMILY = {role: role.split()[0].lower() for role in ROLE_ORDER}
+SHORT_NAME = {role: role.replace("Trumpet", "Tpt").replace("Trombone", "Tbn") for role in ROLE_ORDER}
+# Roles beyond the quintet take their range limits from the role named here
 INHERITS = {"Trumpet 3": "Trumpet 2", "Horn 2": "Horn", "Trombone 2": "Trombone"}
 
 # Practical concert-pitch ranges for community / wind-band brass quintet
@@ -111,88 +99,48 @@ def check_brass_keys(key_map: list[KeySpan], measures: list[MeasureSpan]) -> lis
 
 
 def role_limit(table: dict, role: str):
-    """A role's entry in VOICE_RANGES / EXTENDED_HIGH / FLEX_SAFE_RANGES, inherited if it has none."""
-    return table.get(role) or table.get(INHERITS.get(role, ""))
+    return table.get(role) or table.get(INHERITS.get(role))
 
 
 # Checked in this order: "Flügelhorn" is a trumpet, "Bass trombone" a trombone.
-FAMILY_WORDS = [
-    ("trumpet", ("trumpet", "trompete", "tpt", "cornet", "kornett", "flugel", "flügel")),
-    ("trombone", ("trombone", "posaune", "tbn")),
-    ("horn", ("horn", "baritone", "bariton", "euphonium", "hn")),
-    ("tuba", ("tuba", "bass", "tba")),
-]
-NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "i": 1, "ii": 2, "iii": 3}
+FAMILY_WORDS = {
+    "trumpet": ("trumpet", "trompete", "tpt", "cornet", "kornett", "flugel", "flügel"),
+    "trombone": ("trombone", "posaune", "tbn"),
+    "horn": ("horn", "bariton", "euphonium", "hn"),
+    "tuba": ("tuba", "bass", "tba"),
+}
 
 
-def guess_role(name: str) -> tuple[str | None, int | None]:
-    """(family, number) from a part name such as 'Trumpet 2', ':trumpetTwo', 'Posaune II', 'Baritone'.
+def guess_role(name: str, taken: list[str | None]) -> str | None:
+    """Role for a part name such as 'Trumpet 2', 'Posaune' or 'Baritone'.
 
-    The number is None when the name has none."""
-    low = name.lower()
-    for family, words in FAMILY_WORDS:
-        word = next((w for w in words if w in low), None)
-        if word is None:
-            continue
-        rest = low.replace(word, " ", 1)
-        found = re.search(r"\d+|one|two|three|\b(?:iii|ii|i)\b", rest)
-        if not found:
-            return family, None
-        token = found.group(0)
-        return family, int(token) if token.isdigit() else NUMBER_WORDS[token]
-    return None, None
+    A name without a number gets the first role of its family that is not taken."""
+    family = next((f for f, words in FAMILY_WORDS.items() if any(w in name.lower() for w in words)), None)
+    number = re.search(r"\d+", name)
+    if family and number:
+        base = family.capitalize()
+        role = base if number.group() == "1" and base in ROLE_ORDER else f"{base} {number.group()}"
+        return role if role in ROLE_ORDER else None
+    return next((r for r in ROLE_ORDER if ROLE_FAMILY[r] == family and r not in taken), None)
 
 
-def role_name(family: str, number: int) -> str | None:
-    if family == "tuba":
-        return "Tuba"
-    base = {"trumpet": "Trumpet", "horn": "Horn", "trombone": "Trombone"}[family]
-    if family == "trumpet":
-        role = f"{base} {number}"
+def assign_roles(names: list[str], given: list[str] | None = None) -> list[str]:
+    """One role per part, in score order. Raises ValueError when the roles are unclear."""
+    hint = f"pass --roles (known: {', '.join(ROLE_ORDER)})"
+    if given:
+        roles = given
     else:
-        role = base if number == 1 else f"{base} {number}"
-    return role if role in ROLE_ORDER else None
-
-
-def assign_roles(names: list[str], explicit: list[str] | None = None) -> tuple[list[str] | None, str]:
-    """One role per part, in score order, or (None, reason).
-
-    Numbered names are placed first; an unnumbered name takes the lowest free number of its
-    family. Five parts whose names say nothing fall back to the quintet order by position."""
-    if explicit:
-        roles: list[str | None] = list(explicit)
-        if len(roles) != len(names):
-            return None, f"--roles gives {len(roles)} roles for {len(names)} parts"
-        unknown = [r for r in roles if r not in ROLE_ORDER]
-        if unknown:
-            return None, f"Unknown role(s) {', '.join(unknown)}; known: {', '.join(ROLE_ORDER)}"
-    else:
-        guesses = [guess_role(n) for n in names]
-        roles = [role_name(f, n) if f and n else None for f, n in guesses]
-        used = {r for r in roles if r}
-        for i, (family, number) in enumerate(guesses):
-            if family and number is None:
-                for n in (1, 2, 3):
-                    candidate = role_name(family, n)
-                    if candidate and candidate not in used:
-                        roles[i] = candidate
-                        used.add(candidate)
-                        break
-        if None in roles and len(names) == len(PART_ORDER):
+        # numbered names first, so the others only get what is left
+        roles = [guess_role(n, []) if re.search(r"\d", n) else None for n in names]
+        for i, name in enumerate(names):
+            if not re.search(r"\d", name):
+                roles[i] = guess_role(name, roles)
+        if len(names) == len(PART_ORDER):
             roles = [r or PART_ORDER[i] for i, r in enumerate(roles)]
-        if None in roles:
-            unclear = [names[i] or f"part {i + 1}" for i, r in enumerate(roles) if r is None]
-            return None, (
-                f"Cannot tell the role of {', '.join(unclear)} from the part name; "
-                f"name the parts or pass --roles (known: {', '.join(ROLE_ORDER)})"
-            )
-    doubled = sorted({r for r in roles if roles.count(r) > 1})
-    if doubled:
-        return None, (
-            f"Role(s) {', '.join(doubled)} given to more than one part "
-            f"(part names: {', '.join(names)}); pass --roles"
-        )
-    return roles, ""
+    if len(roles) != len(names) or any(r not in ROLE_ORDER for r in roles) or len(set(roles)) != len(roles):
+        found = ", ".join(f"{n or '?'} = {r or '?'}" for n, r in zip(names, roles))
+        raise ValueError(f"{len(names)} parts need one role each, no role twice, got {found}; {hint}")
+    return roles
 
 
 def lint_midi(
@@ -207,14 +155,13 @@ def lint_midi(
     issues: list[Issue] = []
 
     names = [part.partName or "" for part in parts]
-    assigned, problem = assign_roles(names, roles)
-    if assigned is None:
-        issues.append(Issue("ERROR", "part-roles", midi_path.name, problem))
-        return issues, {}
+    try:
+        assigned = assign_roles(names, roles)
+    except ValueError as exc:
+        return [Issue("ERROR", "part-roles", midi_path.name, str(exc))], {}
 
     part_map: dict[str, object] = dict(zip(assigned, parts))
     order = [r for r in ROLE_ORDER if r in part_map]  # top to bottom
-    family = ROLE_FAMILY
     upper_voices = [r for r in reversed(order) if r != "Tuba"]
 
     measures = build_measure_map(score)
@@ -372,7 +319,7 @@ def lint_midi(
                 )
 
         # Tier 2 (Flex-safe): Fast 16th-note runs in Parts 4-5
-        if flex_safe and family[voice_name] in {"trombone", "tuba"}:
+        if flex_safe and ROLE_FAMILY[voice_name] in {"trombone", "tuba"}:
             fast16_count, fast16_start, prev_end = 0, 0.0, -999.0
             for start, end, dur, _p, _v in events:
                 if dur <= 0.25:
@@ -417,7 +364,7 @@ def lint_midi(
             leap = abs(p2.midi - p1.midi)
             loc = f"{voice_name} {format_loc(s2, measures)}"
 
-            if family[voice_name] in {"trumpet", "horn"} and gap <= 0.05:
+            if ROLE_FAMILY[voice_name] in {"trumpet", "horn"} and gap <= 0.05:
                 if leap > 12:
                     issues.append(
                         Issue(
@@ -437,7 +384,7 @@ def lint_midi(
                         )
                     )
 
-            if family[voice_name] == "trombone" and gap <= 0.25 and (d1 <= 0.5 or d2 <= 0.5) and leap >= 5:
+            if ROLE_FAMILY[voice_name] == "trombone" and gap <= 0.25 and (d1 <= 0.5 or d2 <= 0.5) and leap >= 5:
                 far_jump = (p1.midi in TBN_POS_1_2 and p2.midi in TBN_POS_6_7) or (
                     p2.midi in TBN_POS_1_2 and p1.midi in TBN_POS_6_7
                 )
@@ -471,7 +418,7 @@ def lint_midi(
     c3_midi = pitch.Pitch("C3").midi
     g4_midi = pitch.Pitch("G4").midi
     last_tpt_cross_sig: tuple[int, int] | None = None
-    trombones = [v for v in order if family[v] == "trombone"]
+    trombones = [v for v in order if ROLE_FAMILY[v] == "trombone"]
 
     for start, end, meta in slice_records:
         dur = end - start
@@ -534,7 +481,7 @@ def lint_midi(
 
         # A horn crowded by the parts directly above and below it in the score
         for idx, hn in enumerate(order):
-            if family[hn] != "horn" or idx == 0 or idx == len(order) - 1:
+            if ROLE_FAMILY[hn] != "horn" or idx == 0 or idx == len(order) - 1:
                 continue
             above, below = order[idx - 1], order[idx + 1]
             if hn in active and above in active and below in active:
@@ -585,7 +532,7 @@ def lint_midi(
     issues.extend(mel_issues)
 
     for carrier, seg_s, seg_e, cnt in melody_segments:
-        if family[carrier] not in {"horn", "trombone"} or cnt < 4:
+        if ROLE_FAMILY[carrier] not in {"horn", "trombone"} or cnt < 4:
             continue
         buried_beats = 0.0
         for s_start, s_end, meta in slice_records:
