@@ -158,7 +158,7 @@ def assign_roles(names: list[str], given: list[str] | None = None) -> list[str]:
                 roles[i] = guess_role(name, roles)
         if len(names) == len(PART_ORDER):
             roles = [r or PART_ORDER[i] for i, r in enumerate(roles)]
-    if len(roles) != len(names) or any(r not in ROLE_ORDER for r in roles) or len(set(roles)) != len(roles):
+    if not names or len(roles) != len(names) or any(r not in ROLE_ORDER for r in roles) or len(set(roles)) != len(roles):
         found = ", ".join(f"{n or '?'} = {r or '?'}" for n, r in zip(names, roles))
         raise ValueError(f"{len(names)} parts need one role each, no role twice, got {found}; {hint}")
     return roles
