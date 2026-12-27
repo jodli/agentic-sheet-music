@@ -35,6 +35,7 @@ from common import (  # noqa: E402
     build_measure_map,
     build_vertical_slices,
     check_chord_completeness,
+    check_empty_parts,
     check_final_cadence_root,
     check_low_interval_limits,
     check_melody_fidelity_and_handoffs,
@@ -254,13 +255,13 @@ def lint_midi(
 ) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
-    issues: list[Issue] = []
+    issues = check_empty_parts(midi_path)
 
     names = [part.partName or "" for part in parts]
     try:
         assigned = assign_roles(names, roles)
     except ValueError as exc:
-        return [Issue("ERROR", "part-roles", midi_path.name, str(exc))], {}
+        return [*issues, Issue("ERROR", "part-roles", midi_path.name, str(exc))], {}
 
     part_map: dict[str, object] = dict(zip(assigned, parts))
     order = [r for r in ROLE_ORDER if r in part_map]  # top to bottom

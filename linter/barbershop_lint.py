@@ -21,6 +21,7 @@ from common import (  # noqa: E402
     build_measure_map,
     build_vertical_slices,
     check_doubled_leading_tone,
+    check_empty_parts,
     check_final_cadence_root,
     compile_lilypond,
     extract_voice_events,
@@ -58,7 +59,7 @@ def is_barbershop_dom7(pitches: list[pitch.Pitch]) -> bool:
 def lint_midi(midi_path: Path) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
-    issues: list[Issue] = []
+    issues = check_empty_parts(midi_path)
 
     if len(parts) != 4:
         issues.append(
