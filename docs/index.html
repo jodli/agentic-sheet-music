@@ -1179,6 +1179,53 @@ const RULES = [
       de: "Prüft, ob mindestens 33% der Akkorde Dominantsept- oder Nonakkorde sind, der typische Barbershop-Klang."
     },
     limit: { en: ">= 33% dom7/9 chords", de: ">= 33% Dom7/9-Akkorde" }
+  },
+
+  // --- INPUT ---
+  {
+    id: "part-roles", ensemble: "flex5", severity: "ERROR",
+    title: { en: "Every part has a clear role", de: "Jede Stimme hat eine klare Rolle" },
+    desc: {
+      en: "The linter reads the role from the part name: Trumpet 1-3, Horn 1-2, Trombone 1-2, Tuba. It stops when a role is unclear or used twice. Rename the part or pass --roles.",
+      de: "Der Linter liest die Rolle aus dem Stimmnamen: Trompete 1-3, Horn 1-2, Posaune 1-2, Tuba. Er bricht ab, wenn eine Rolle unklar ist oder doppelt vorkommt. Stimme umbenennen oder --roles angeben."
+    },
+    limit: { en: "One role per part", de: "Eine Rolle pro Stimme" }
+  },
+  {
+    id: "tune-part", ensemble: "flex5", severity: "ERROR",
+    title: { en: "Tune given correctly", de: "Melodie richtig angegeben" },
+    desc: {
+      en: "--tune-part names a part or bars that are not in the score. Without a valid tune the rules that need it are skipped.",
+      de: "--tune-part nennt eine Stimme oder Takte, die es in der Partitur nicht gibt. Ohne gültige Melodie werden die Regeln übersprungen, die sie brauchen."
+    },
+    limit: { en: "e.g. Horn:5-17, Trumpet 2:18-20", de: "z.B. Horn:5-17, Trumpet 2:18-20" }
+  },
+  {
+    id: "part-count", ensemble: "barbershop", severity: "ERROR",
+    title: { en: "Four parts", de: "Vier Stimmen" },
+    desc: {
+      en: "A barbershop score needs exactly 4 parts: Tenor, Lead, Baritone and Bass.",
+      de: "Ein Barbershop-Satz braucht genau 4 Stimmen: Tenor, Lead, Bariton und Bass."
+    },
+    limit: { en: "Exactly 4 parts", de: "Genau 4 Stimmen" }
+  },
+  {
+    id: "empty-part", ensemble: "shared", severity: "ERROR",
+    title: { en: "No empty parts", de: "Keine leeren Stimmen" },
+    desc: {
+      en: "A part has no notes at all, usually a forgotten or broken voice in the score.",
+      de: "Eine Stimme hat keine einzige Note, meistens eine vergessene oder kaputte Stimme in der Partitur."
+    },
+    limit: { en: "At least 1 note per part", de: "Mindestens 1 Note pro Stimme" }
+  },
+  {
+    id: "lilypond-compile", ensemble: "shared", severity: "ERROR",
+    title: { en: "Score compiles", de: "Partitur lässt sich übersetzen" },
+    desc: {
+      en: "Passes on what LilyPond reports: errors as errors, warnings (e.g. a failed bar check) as warnings.",
+      de: "Gibt weiter, was LilyPond meldet: Fehler als Fehler, Warnungen (z.B. ein falscher Taktstrich) als Warnung."
+    },
+    limit: { en: "No LilyPond errors", de: "Keine LilyPond-Fehler" }
   }
 ];
 
