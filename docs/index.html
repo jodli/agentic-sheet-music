@@ -648,7 +648,7 @@ const UI = {
     sec_rules_sub: "Filter by ensemble or severity. Red badges are hard errors that break playability or tuning; amber badges are musical warnings.",
     footer_left: "Agentic Sheet Music: automated LilyPond & music21 quality checks for real musicians.",
     leg_flex: "Flex-5 swap-safe range",
-    leg_comm: "Community brass range",
+    leg_comm: "Brass range",
     leg_ext: "Advanced high ceiling (warning)",
     leg_mud: "Low tuba caution zone (< C2)",
     leg_bhs: "BHS TTBB vocal range",
@@ -703,7 +703,7 @@ const UI = {
     sec_rules_sub: "Nach Besetzung oder Schweregrad filtern. Rote Badges sind echte Fehler für Spielbarkeit oder Intonation; gelbe Badges sind musikalische Hinweise.",
     footer_left: "Agentic Sheet Music: automatische LilyPond- & music21-Qualitätsprüfungen für Musiker.",
     leg_flex: "Flex-5 tauschbarer Bereich",
-    leg_comm: "Standard-Blasorchester-Bereich",
+    leg_comm: "Tonumfang Blech",
     leg_ext: "Hohe Profizone (Hinweis)",
     leg_mud: "Tiefe Tuba-Vorsichtszone (< C2)",
     leg_bhs: "BHS TTBB Stimmumfang",
@@ -735,11 +735,11 @@ const UI = {
 
 // Pitch helpers (concert MIDI numbers: E1=28, C2=36, C3=48, C4=60, G5=79)
 const FLEX_RANGES = [
-  { name: { en: "Trumpet 1", de: "Trompete 1" }, comm: [53, 77], flex: [58, 77], ext: [77, 79], labels: { flex: "Bb3-F5", comm: "F3-F5", ext: "G5" } },
-  { name: { en: "Trumpet 2", de: "Trompete 2" }, comm: [53, 74], flex: [55, 72], ext: null, labels: { flex: "G3-C5", comm: "F3-D5" } },
+  { name: { en: "Trumpet 1", de: "Trompete 1" }, comm: [53, 79], flex: [58, 77], ext: null, labels: { flex: "Bb3-F5", comm: "F3-G5" } },
+  { name: { en: "Trumpet 2", de: "Trompete 2" }, comm: [53, 75], flex: [55, 72], ext: null, labels: { flex: "G3-C5", comm: "F3-Eb5" } },
   { name: { en: "Horn", de: "Horn" }, comm: [41, 70], flex: [48, 67], ext: null, labels: { flex: "C3-G4", comm: "F2-Bb4" } },
   { name: { en: "Trombone", de: "Posaune" }, comm: [40, 65], flex: [46, 62], ext: [65, 70], labels: { flex: "Bb2-D4", comm: "E2-F4", ext: "Bb4" } },
-  { name: { en: "Tuba", de: "Tuba" }, comm: [28, 60], flex: [36, 58], mud: [28, 36], ext: null, labels: { flex: "C2-Bb3", comm: "E1-C4" } }
+  { name: { en: "Tuba", de: "Tuba" }, comm: [28, 49], flex: [36, 49], mud: [28, 36], ext: [49, 60], labels: { flex: "C2-C#3", comm: "E1-C#3", ext: "C4" } }
 ];
 
 const BHS_RANGES = [
@@ -912,19 +912,19 @@ const RULES = [
     id: "instrument-range", ensemble: "flex5", severity: "ERROR",
     title: { en: "Playable brass range", de: "Spielbarer Tonumfang" },
     desc: {
-      en: "Rejects notes outside each instrument's physical range (Tpt 1 F3-G5, Tpt 2 F3-D5, Horn F2-Bb4, Tbn E2-Bb4, Tba E1-C4).",
-      de: "Verhindert unspielbare Töne außerhalb des Tonumfangs (Trp 1 F3-G5, Trp 2 F3-D5, Horn F2-Bb4, Pos E2-Bb4, Tuba E1-C4)."
+      en: "Rejects notes above the upper zone of the register model (Tpt 1 F3-G5, Tpt 2/3 F3-Eb5, Horn F2-Bb4, Tbn E2-Bb4, Tba E1-C4) or below the range.",
+      de: "Meldet Töne oberhalb der oberen Lage des Registermodells (Trp 1 F3-G5, Trp 2/3 F3-Es5, Horn F2-B4, Pos E2-B4, Tuba E1-C4) oder unterhalb des Umfangs."
     },
     limit: { en: "Hard physical bounds", de: "Feste Instrumentengrenzen" }
   },
   {
     id: "instrument-range-high", ensemble: "flex5", severity: "WARN",
-    title: { en: "Above community brass ceiling", de: "Über Laien-Höhengrenze" },
+    title: { en: "Above the upper zone", de: "Über der oberen Lage" },
     desc: {
-      en: "Warns when Trumpet 1 goes above concert F5 or Trombone above F4: playable by pros, tiring for community bands.",
-      de: "Warnt, wenn Trompete 1 über klingend F5 oder Posaune über F4 geht: für Profis machbar, für Laien anstrengend."
+      en: "Warns when Trombone goes above F4 (up to Bb4) or Tuba above C#3 (up to C4): above the upper zone, playable but risky.",
+      de: "Warnt, wenn die Posaune über F4 (bis B4) oder die Tuba über Cis3 (bis C4) geht: oberhalb der oberen Lage, spielbar, aber riskant."
     },
-    limit: { en: "Tpt 1 <= F5, Tbn <= F4", de: "Trp 1 <= F5, Pos <= F4" }
+    limit: { en: "Tbn <= F4, Tba <= C#3", de: "Pos <= F4, Tuba <= Cis3" }
   },
   {
     id: "flex-safe-range", ensemble: "flex5", severity: "WARN",
@@ -957,10 +957,10 @@ const RULES = [
     id: "high-register-fatigue", ensemble: "flex5", severity: "WARN",
     title: { en: "High-register chop fatigue", de: "Ermüdung in hoher Lage" },
     desc: {
-      en: "Warns if Trumpet 1 stays above D5 or Horn stays above G4 for more than 2 bars straight without dropping down.",
-      de: "Warnt, wenn Trompete 1 über D5 oder Horn über G4 länger als 2 Takte am Stück in der Hoehe bleiben."
+      en: "Every part has a comfortable top (Tpt 1 D5, Tpt 2/3 C5, Horn G4, Tbn Eb4, Tba Bb2). Above it is fine for a while. Warns when a part stays up there longer than 2 bars without a break, the lead trumpet longer than 5.",
+      de: "Jede Stimme hat eine bequeme Obergrenze (Trp 1 D5, Trp 2/3 C5, Horn G4, Pos Es4, Tuba B2). Darüber ist für eine Weile in Ordnung. Warnt, wenn eine Stimme länger als 2 Takte ohne Pause dort oben bleibt, die 1. Trompete länger als 5."
     },
-    limit: { en: "<= 2 bars above D5 / G4", de: "Max. 2 Takte > D5 / G4" }
+    limit: { en: "Upper zone: lead 5 bars, others 2 bars", de: "Obere Lage: 1. Trp 5 Takte, sonst 2 Takte" }
   },
   {
     id: "wide-lip-leap", ensemble: "flex5", severity: "WARN",
@@ -979,15 +979,6 @@ const RULES = [
       de: "Erkennt schnelle weite Spruenge zwischen 1./2. Zugposition und 6./7. Position (z. B. nach E2, F2, H2 oder C3)."
     },
     limit: { en: "Pos 1-2 <-> Pos 6-7", de: "Pos. 1-2 <-> Pos. 6-7" }
-  },
-  {
-    id: "tuba-low-tessitura", ensemble: "flex5", severity: "WARN",
-    title: { en: "Tuba low-register tessitura", de: "Tiefe Tuba-Grundlage" },
-    desc: {
-      en: "Warns if more than 30% of the Tuba part sits below C2. Keeping most bass lines in C2-Bb2 gives punchier tone.",
-      de: "Warnt, wenn mehr als 30% der Tubastimme unter C2 liegen. Zwischen C2 und Bb2 klingt der Bass klarer und präziser."
-    },
-    limit: { en: "<= 30% below C2", de: "Max. 30% unter C2" }
   },
   {
     id: "tuba-muddy-run", ensemble: "flex5", severity: "WARN",
@@ -1017,15 +1008,6 @@ const RULES = [
       de: "Stellt sicher, dass Posaune oder Horn nicht unter die Tuba rutschen und die Basslinie umkehren."
     },
     limit: { en: "Tuba <= all voices", de: "Tuba <= alle Stimmen" }
-  },
-  {
-    id: "trumpet-crossing", ensemble: "flex5", severity: "WARN",
-    title: { en: "Trumpet 2 stays below Trumpet 1", de: "Trompete 2 bleibt unter Trompete 1" },
-    desc: {
-      en: "Flags passages where Trumpet 2 crosses above Trumpet 1, keeping lead and harmony roles clear.",
-      de: "Meldet Stellen, an denen Trompete 2 über Trompete 1 kreuzt, damit Fuehrung und zweite Stimme klar bleiben."
-    },
-    limit: { en: "Tpt 2 <= Tpt 1", de: "Trp 2 <= Trp 1" }
   },
   {
     id: "horn-buried", ensemble: "flex5", severity: "WARN",

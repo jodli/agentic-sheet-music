@@ -56,20 +56,32 @@ SHORT_NAME = {role: role.replace("Trumpet", "Tpt").replace("Trombone", "Tbn") fo
 # Roles beyond the quintet take their range limits from the role named here
 INHERITS = {"Trumpet 3": "Trumpet 2", "Horn 2": "Horn", "Trombone 2": "Trombone"}
 
-# Practical concert-pitch ranges for community / wind-band brass quintet
+# Register model (concert pitch): comfortable up to COMFORTABLE_TOP, then the upper zone up to the
+# VOICE_RANGES top (fine for a while), then WARN up to EXTENDED_HIGH and ERROR above.
 VOICE_RANGES: dict[str, tuple[str, str]] = {
-    "Trumpet 1": ("F3", "F5"),
-    "Trumpet 2": ("F3", "D5"),
+    "Trumpet 1": ("F3", "G5"),
+    "Trumpet 2": ("F3", "Eb5"),
     "Horn": ("F2", "Bb4"),
     "Trombone": ("E2", "F4"),
-    "Tuba": ("E1", "C4"),
+    "Tuba": ("E1", "C#3"),
 }
 
-# Extended / advanced concert-pitch ceilings (WARN between practical and extended, ERROR above)
 EXTENDED_HIGH: dict[str, str] = {
-    "Trumpet 1": "G5",  # written A5 for Bb trumpet
     "Trombone": "Bb4",
+    "Tuba": "C4",
 }
+
+COMFORTABLE_TOP: dict[str, str] = {
+    "Trumpet 1": "D5",
+    "Trumpet 2": "C5",
+    "Horn": "G4",
+    "Trombone": "Eb4",
+    "Tuba": "Bb2",
+}
+
+# Longest stretch in the upper zone, in bars
+UPPER_ZONE_BARS = 2.0
+UPPER_ZONE_BARS_LEAD = 5.0
 
 # True Flex 5 substitution-safe concert-pitch ranges (brass + woodwind + string swap safe)
 FLEX_SAFE_RANGES: dict[str, tuple[str, str]] = {
@@ -77,7 +89,7 @@ FLEX_SAFE_RANGES: dict[str, tuple[str, str]] = {
     "Trumpet 2": ("G3", "C5"),
     "Horn": ("C3", "G4"),
     "Trombone": ("Bb2", "D4"),
-    "Tuba": ("C2", "Bb3"),
+    "Tuba": ("C2", "C#3"),
 }
 
 # Classic Bb tenor trombone slide-position traps (concert MIDI pitch)
@@ -233,7 +245,7 @@ def lint_midi(
                         "WARN",
                         "instrument-range-high",
                         f"{voice_name} {format_loc(start, measures)}",
-                        f"{p.nameWithOctave} above community {voice_name} ceiling {hi_str} (within extended ceiling {ext_hi_str})",
+                        f"{p.nameWithOctave} above the {voice_name} upper zone (top {hi_str}; extended ceiling {ext_hi_str})",
                     )
                 )
             elif flex_safe and (p.midi < flex_lo_midi or p.midi > flex_hi_midi):
@@ -269,43 +281,32 @@ def lint_midi(
                 )
             )
 
-        # Tier 2: High-register fatigue for Trumpet 1 (> D5) and Horn (> G4)
-        high_thresh = {"Trumpet 1": pitch.Pitch("D5").midi, "Horn": pitch.Pitch("G4").midi}.get(voice_name)
-        if high_thresh is not None:
-            hi_run, hi_start, prev_end = 0.0, 0.0, -999.0
-            for start, end, dur, p, _v in events:
-                if p.midi > high_thresh:
-                    hi_run = (hi_run + dur) if (start - prev_end < 0.5) else dur
-                    if start - prev_end >= 0.5:
-                        hi_start = start
-                    prev_end = end
-                    if hi_run / bar_len_at(hi_start) > 2.0 + 1e-6:
-                        issues.append(
-                            Issue(
-                                "WARN",
-                                "high-register-fatigue",
-                                f"{voice_name} {format_loc(hi_start, measures)}",
-                                f"Sustained high register (> {'D5' if voice_name == 'Trumpet 1' else 'G4'}) for {hi_run / bar_len_at(hi_start):.1f} bars",
-                            )
-                        )
-                        hi_run = -999.0
-                else:
-                    hi_run = 0.0
-
-        # Tier 2: Tuba low-register agility check (fast runs <= 8th below C2) & low tessitura
-        if voice_name == "Tuba":
-            c2_midi = pitch.Pitch("C2").midi
-            total_tuba_dur = sum(dur for _s, _e, dur, _p, _v in events)
-            low_tuba_dur = sum(dur for _s, _e, dur, p, _v in events if p.midi < c2_midi)
-            if total_tuba_dur > 0 and (low_tuba_dur / total_tuba_dur) > 0.30:
+        # Tier 2: Too long in the upper zone. Notes less than half a beat apart are one stretch.
+        comfortable = role_limit(COMFORTABLE_TOP, voice_name)
+        allowed = UPPER_ZONE_BARS_LEAD if voice_name == "Trumpet 1" else UPPER_ZONE_BARS
+        stretches: list[list[float]] = []
+        for start, end, _dur, p, _v in events:
+            if p.midi <= pitch.Pitch(comfortable).midi:
+                continue
+            if stretches and start - stretches[-1][1] < 0.5:
+                stretches[-1][1] = end
+            else:
+                stretches.append([start, end])
+        for start, end in stretches:
+            bars = (end - start) / bar_len_at(start)
+            if bars > allowed + 1e-6:
                 issues.append(
                     Issue(
                         "WARN",
-                        "tuba-low-tessitura",
-                        "Tuba",
-                        f"{low_tuba_dur / total_tuba_dur:.0%} of Tuba duration sits below C2; keep most bass writing in C2-Bb2 for clean acoustic and MIDI tone",
+                        "high-register-fatigue",
+                        f"{voice_name} {format_loc(start, measures)}",
+                        f"{bars:.1f} bars above {comfortable} without a break; at most {allowed:g}",
                     )
                 )
+
+        # Tier 2: Tuba low-register agility check (fast runs <= 8th below C2)
+        if voice_name == "Tuba":
+            c2_midi = pitch.Pitch("C2").midi
             low_fast_count, low_fast_start, prev_end = 0, 0.0, -999.0
             for start, end, dur, p, _v in events:
                 if p.midi < c2_midi and dur <= 0.5:
@@ -432,7 +433,7 @@ def lint_midi(
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
 
-    # Brass-specific vertical checks (Tuba lowest, Trumpet crossing, Horn buried, Tutti)
+    # Brass-specific vertical checks (Tuba lowest, Horn buried, Tutti)
     total_active_beats = 0.0
     tutti_beats = 0.0
     full_harmony_beats = 0.0
@@ -441,7 +442,6 @@ def lint_midi(
 
     c4_midi = pitch.Pitch("C4").midi
     g4_midi = pitch.Pitch("G4").midi
-    last_tpt_cross_sig: tuple[int, int] | None = None
 
     for start, end, meta in slice_records:
         dur = end - start
@@ -468,25 +468,6 @@ def lint_midi(
                         )
                     )
 
-        # Brass quintet rule: Trumpet 2 should stay below Trumpet 1
-        if "Trumpet 1" in active and "Trumpet 2" in active:
-            t1_p, t2_p = active["Trumpet 1"], active["Trumpet 2"]
-            if t2_p.midi > t1_p.midi:
-                sig = (t2_p.midi, t1_p.midi)
-                if sig != last_tpt_cross_sig:
-                    issues.append(
-                        Issue(
-                            "WARN",
-                            "trumpet-crossing",
-                            loc,
-                            f"Trumpet 2 ({t2_p.nameWithOctave}) crossed above Trumpet 1 ({t1_p.nameWithOctave})",
-                        )
-                    )
-                last_tpt_cross_sig = sig
-            else:
-                last_tpt_cross_sig = None
-        else:
-            last_tpt_cross_sig = None
 
         # A horn crowded by the parts directly above and below it in the score
         for idx, hn in enumerate(order):
