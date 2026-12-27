@@ -838,8 +838,8 @@ const RULES = [
     id: "low-interval-limit", ensemble: "shared", severity: "ERROR",
     title: { en: "No muddy low intervals", de: "Keine matschigen tiefen Intervalle" },
     desc: {
-      en: "Standard low-interval table: each interval has a lowest note it may stand on (minor 2nd E3, major 2nd Eb3, minor 3rd C3, major 3rd Bb2, 4th Bb2, tritone B2, 5th Bb1, minor 6th G2, major 6th and 7ths F2). Error when held 1 beat or longer, warning when it passes quicker. Calibrated on Scharnagl's brass sextet The Story: nothing there falls below the table; it uses major 2nds down to F#3 as sus/add9 colours.",
-      de: "Standard-Tabelle der tiefsten Intervallgrenzen: kleine Sekunde E3, große Sekunde Es3, kleine Terz C3, große Terz B2, Quarte B2, Tritonus H2, Quinte B1, kleine Sexte G2, große Sexte und Septimen F2. Fehler ab 1 Schlag Dauer, sonst Warnung. Abgeglichen an Scharnagls Blechbläsersextett The Story."
+      en: "Every interval has a lowest note it may stand on, below that it sounds muddy. Error when held for 1 beat or longer, warning when it passes quicker.",
+      de: "Jedes Intervall hat einen tiefsten Ton, auf dem es stehen darf, darunter klingt es verwaschen. Fehler ab 1 Schlag Dauer, sonst Warnung."
     },
     limit: { en: "m2 < E3, M2 < Eb3, m3 < C3, M3 < Bb2, 4th < Bb2, 5th < Bb1, 6th/7th < F2-G2", de: "k2 < E3, g2 < Es3, k3 < C3, g3 < B2, Quarte < B2, Quinte < B1, Sexte/Septime < F2-G2" }
   },
@@ -847,8 +847,8 @@ const RULES = [
     id: "minor-second-clash", ensemble: "shared", severity: "ERROR",
     title: { en: "Minor-second clash", de: "Kleine Sekunde / Reibung" },
     desc: {
-      en: "Catches harsh semitone rubs between adjacent voices (hard error in Barbershop). Flex-5 warns only when the rub is rhythmically heavy: it starts on a heavy beat (beat 1; half-bar in 4/4, 6/8, 12/8) unless it is a resolved suspension, both notes are struck together, or it lasts longer than 1 beat. Passing rubs against a held note are fine (all 19 in Scharnagl's The Story are of this kind).",
-      de: "Erkennt harte Halbtonreibungen zwischen benachbarten Stimmen (harter Fehler im Barbershop). Flex-5 meldet nur rhythmisch schwere Reibungen: Beginn auf schwerer Zählzeit (1; Takthälfte in 4/4, 6/8, 12/8), außer bei aufgelöstem Vorhalt, gleichzeitiger Anschlag oder länger als 1 Schlag. Durchgangsreibungen gegen einen liegenden Ton sind in Ordnung."
+      en: "Catches harsh semitone rubs between adjacent voices (hard error in Barbershop). Flex-5 warns only when the rub is heavy: on beat 1 or the half bar without resolving, struck together, or longer than 1 beat. Passing notes against a held note are fine.",
+      de: "Erkennt harte Halbtonreibungen zwischen benachbarten Stimmen (harter Fehler im Barbershop). Flex-5 warnt nur bei schweren Reibungen: auf der 1 oder der Takthälfte ohne Auflösung, gleichzeitig angeschlagen oder länger als 1 Schlag. Durchgangstöne gegen einen liegenden Ton sind in Ordnung."
     },
     limit: { en: "1 semitone apart", de: "1 Halbton Abstand" }
   },
@@ -1017,15 +1017,6 @@ const RULES = [
       de: "Stellt sicher, dass Posaune oder Horn nicht unter die Tuba rutschen und die Basslinie umkehren."
     },
     limit: { en: "Tuba <= all voices", de: "Tuba <= alle Stimmen" }
-  },
-  {
-    id: "tuba-trombone-spacing", ensemble: "flex5", severity: "WARN",
-    title: { en: "Tuba-Trombone low spacing", de: "Abstand Tuba zu Posaune" },
-    desc: {
-      en: "Warns on a tight 4th or tritone between Tuba and Trombone when the Tuba is below C3.",
-      de: "Warnt bei enger Quarte oder Tritonus zwischen Tuba und Posaune, solange die Tuba unter C3 spielt."
-    },
-    limit: { en: "No 4th/tritone < C3", de: "Keine 4 / Tritonus < C3" }
   },
   {
     id: "trumpet-crossing", ensemble: "flex5", severity: "WARN",

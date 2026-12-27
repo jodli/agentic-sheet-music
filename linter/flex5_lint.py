@@ -30,7 +30,6 @@ from common import (  # noqa: E402
     bar_at,
     build_key_map,
     build_measure_map,
-    build_meter_map,
     build_vertical_slices,
     check_chord_completeness,
     check_doubled_leading_tone,
@@ -43,6 +42,7 @@ from common import (  # noqa: E402
     compile_lilypond,
     extract_voice_events,
     format_loc,
+    heavy_beats,
 )
 from tune_detect import suggest_tune  # noqa: E402
 
@@ -425,18 +425,14 @@ def lint_midi(
                     )
 
     # Shared theory & voice-leading rules (from linter/common.py)
-    issues.extend(
-        check_low_interval_limits(
-            slice_records, measures, meter_map=build_meter_map(score), voice_events=voice_events
-        )
-    )
+    issues.extend(check_low_interval_limits(slice_records, measures, voice_events, heavy_beats(score, measures)))
     issues.extend(check_parallel_5ths_8ves(slice_records, order, measures))
     issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
     issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, order))
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
 
-    # Brass-specific vertical checks (Tuba lowest, Tuba-Trombone spacing, Trumpet crossing, Horn buried, Tutti)
+    # Brass-specific vertical checks (Tuba lowest, Trumpet crossing, Horn buried, Tutti)
     total_active_beats = 0.0
     tutti_beats = 0.0
     full_harmony_beats = 0.0
@@ -444,10 +440,8 @@ def lint_midi(
     chord_timeline: list[tuple[str, str, list[str]]] = []
 
     c4_midi = pitch.Pitch("C4").midi
-    c3_midi = pitch.Pitch("C3").midi
     g4_midi = pitch.Pitch("G4").midi
     last_tpt_cross_sig: tuple[int, int] | None = None
-    trombones = [v for v in order if ROLE_FAMILY[v] == "trombone"]
 
     for start, end, meta in slice_records:
         dur = end - start
@@ -473,20 +467,6 @@ def lint_midi(
                             f"{v_name} ({p.nameWithOctave}) dropped below Tuba ({tba_p.nameWithOctave})",
                         )
                     )
-
-        tbn_here = [active[v] for v in trombones if v in active]
-        if "Tuba" in active and tbn_here:
-            tba_p, tbn_p = active["Tuba"], min(tbn_here, key=lambda p: p.midi)
-            tb_gap = tbn_p.midi - tba_p.midi
-            if tb_gap in {5, 6} and tba_p.midi < c3_midi:
-                issues.append(
-                    Issue(
-                        "WARN",
-                        "tuba-trombone-spacing",
-                        loc,
-                        f"Tight Tuba-Trombone interval ({tb_gap} st): {tba_p.nameWithOctave} / {tbn_p.nameWithOctave}",
-                    )
-                )
 
         # Brass quintet rule: Trumpet 2 should stay below Trumpet 1
         if "Trumpet 1" in active and "Trumpet 2" in active:
