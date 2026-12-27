@@ -1,13 +1,19 @@
 """Flex 5 Brass Quintet music theory and playability linter (LilyPond + music21).
 
+Built for the quintet (Trumpet 1, Trumpet 2, Horn, Trombone, Tuba) and also takes bigger
+brass groups: up to Trumpet 1-3, Horn 1-2, Trombone 1-2 and Tuba (e.g. a sextet with three
+trumpets). Roles come from the part names (see guess_role), or from --roles.
+
 Usage:
     uv run python linter/flex5_lint.py scores/flex-song-quintet.ly
     uv run python linter/flex5_lint.py -v --flex-safe --reference scores/flex-song.ly scores/flex-song-quintet.ly
+    uv run python linter/flex5_lint.py --roles "Trumpet 1,Trumpet 2,Trumpet 3,Horn,Trombone,Tuba" sextet.mid
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -38,8 +44,26 @@ from common import (  # noqa: E402
     KeySpan,
 )
 
+# The default quintet; five unnamed parts take these roles in score order.
 PART_ORDER = ["Trumpet 1", "Trumpet 2", "Horn", "Trombone", "Tuba"]
-UPPER_VOICES = ["Trombone", "Horn", "Trumpet 2", "Trumpet 1"]
+
+# Every role the linter knows, top to bottom. A score uses any of them, each at most once.
+ROLE_ORDER = ["Trumpet 1", "Trumpet 2", "Trumpet 3", "Horn", "Horn 2", "Trombone", "Trombone 2", "Tuba"]
+ROLE_FAMILY = {
+    "Trumpet 1": "trumpet", "Trumpet 2": "trumpet", "Trumpet 3": "trumpet",
+    "Horn": "horn", "Horn 2": "horn",
+    "Trombone": "trombone", "Trombone 2": "trombone",
+    "Tuba": "tuba",
+}
+SHORT_NAME = {
+    "Trumpet 1": "Tpt 1", "Trumpet 2": "Tpt 2", "Trumpet 3": "Tpt 3",
+    "Horn": "Horn", "Horn 2": "Horn 2",
+    "Trombone": "Tbn", "Trombone 2": "Tbn 2",
+    "Tuba": "Tuba",
+}
+# Roles beyond the quintet take their range limits from the role named here, so a profile
+# that overrides "Horn" covers "Horn 2" as well.
+INHERITS = {"Trumpet 3": "Trumpet 2", "Horn 2": "Horn", "Trombone 2": "Trombone"}
 
 # Practical concert-pitch ranges for community / wind-band brass quintet
 VOICE_RANGES: dict[str, tuple[str, str]] = {
@@ -96,19 +120,89 @@ def check_brass_keys(key_map: list[KeySpan], measures, where: str) -> list[Issue
     return issues
 
 
-def match_part_name(name: str, fallback: str) -> str:
+def role_limit(table: dict, role: str):
+    """A role's entry in VOICE_RANGES / EXTENDED_HIGH / FLEX_SAFE_RANGES, inherited if it has none."""
+    return table.get(role) or table.get(INHERITS.get(role, ""))
+
+
+# Checked in this order: "Flügelhorn" is a trumpet, "Bass trombone" a trombone.
+FAMILY_WORDS = [
+    ("trumpet", ("trumpet", "trompete", "tpt", "cornet", "kornett", "flugel", "flügel")),
+    ("trombone", ("trombone", "posaune", "tbn")),
+    ("horn", ("horn", "baritone", "bariton", "euphonium", "hn")),
+    ("tuba", ("tuba", "bass", "tba")),
+]
+NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "i": 1, "ii": 2, "iii": 3}
+
+
+def guess_role(name: str) -> tuple[str | None, int | None]:
+    """(family, number) from a part name such as 'Trumpet 2', ':trumpetTwo', 'Posaune II', 'Baritone'.
+
+    The number is None when the name has none."""
     low = name.lower()
-    if "trumpet 1" in low or "tpt 1" in low or "trompete 1" in low:
-        return "Trumpet 1"
-    if "trumpet 2" in low or "tpt 2" in low or "trompete 2" in low:
-        return "Trumpet 2"
-    if "horn" in low or "hn" in low:
-        return "Horn"
-    if "trombone" in low or "tbn" in low or "posaune" in low:
-        return "Trombone"
-    if "tuba" in low or "tba" in low:
+    for family, words in FAMILY_WORDS:
+        word = next((w for w in words if w in low), None)
+        if word is None:
+            continue
+        rest = low.replace(word, " ", 1)
+        found = re.search(r"\d+|one|two|three|\b(?:iii|ii|i)\b", rest)
+        if not found:
+            return family, None
+        token = found.group(0)
+        return family, int(token) if token.isdigit() else NUMBER_WORDS[token]
+    return None, None
+
+
+def role_name(family: str, number: int) -> str | None:
+    if family == "tuba":
         return "Tuba"
-    return fallback
+    base = {"trumpet": "Trumpet", "horn": "Horn", "trombone": "Trombone"}[family]
+    if family == "trumpet":
+        role = f"{base} {number}"
+    else:
+        role = base if number == 1 else f"{base} {number}"
+    return role if role in ROLE_ORDER else None
+
+
+def assign_roles(names: list[str], explicit: list[str] | None = None) -> tuple[list[str] | None, str]:
+    """One role per part, in score order, or (None, reason).
+
+    Numbered names are placed first; an unnumbered name takes the lowest free number of its
+    family. Five parts whose names say nothing fall back to the quintet order by position."""
+    if explicit:
+        roles: list[str | None] = list(explicit)
+        if len(roles) != len(names):
+            return None, f"--roles gives {len(roles)} roles for {len(names)} parts"
+        unknown = [r for r in roles if r not in ROLE_ORDER]
+        if unknown:
+            return None, f"Unknown role(s) {', '.join(unknown)}; known: {', '.join(ROLE_ORDER)}"
+    else:
+        guesses = [guess_role(n) for n in names]
+        roles = [role_name(f, n) if f and n else None for f, n in guesses]
+        used = {r for r in roles if r}
+        for i, (family, number) in enumerate(guesses):
+            if family and number is None:
+                for n in (1, 2, 3):
+                    candidate = role_name(family, n)
+                    if candidate and candidate not in used:
+                        roles[i] = candidate
+                        used.add(candidate)
+                        break
+        if None in roles and len(names) == len(PART_ORDER):
+            roles = [r or PART_ORDER[i] for i, r in enumerate(roles)]
+        if None in roles:
+            unclear = [names[i] or f"part {i + 1}" for i, r in enumerate(roles) if r is None]
+            return None, (
+                f"Cannot tell the role of {', '.join(unclear)} from the part name; "
+                f"name the parts or pass --roles (known: {', '.join(ROLE_ORDER)})"
+            )
+    doubled = sorted({r for r in roles if roles.count(r) > 1})
+    if doubled:
+        return None, (
+            f"Role(s) {', '.join(doubled)} given to more than one part "
+            f"(part names: {', '.join(names)}); pass --roles"
+        )
+    return roles, ""
 
 
 def lint_midi(
@@ -117,21 +211,22 @@ def lint_midi(
     ly_path: Path | None = None,
     flex_safe: bool = False,
     max_tutti: float = 0.75,
+    roles: list[str] | None = None,
 ) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
     issues: list[Issue] = []
 
-    if len(parts) != 5:
-        issues.append(
-            Issue("ERROR", "part-count", midi_path.name, f"Expected 5 brass quintet parts, found {len(parts)}")
-        )
+    names = [part.partName or "" for part in parts]
+    assigned, problem = assign_roles(names, roles)
+    if assigned is None:
+        issues.append(Issue("ERROR", "part-roles", midi_path.name, problem))
         return issues, {}
 
-    part_map: dict[str, object] = {}
-    for idx, part in enumerate(parts):
-        name = part.partName or PART_ORDER[idx]
-        part_map[match_part_name(name, PART_ORDER[idx])] = part
+    part_map: dict[str, object] = dict(zip(assigned, parts))
+    order = [r for r in ROLE_ORDER if r in part_map]  # top to bottom
+    family = ROLE_FAMILY
+    upper_voices = [r for r in reversed(order) if r != "Tuba"]
 
     measures = build_measure_map(score)
 
@@ -139,24 +234,24 @@ def lint_midi(
     def bar_len_at(t: float) -> float:
         return next((m_e - m_s for m_s, m_e, _n in measures if m_s - 1e-6 <= t < m_e), 4.0)
 
-    voice_events, all_boundaries = extract_voice_events(part_map, PART_ORDER)
+    voice_events, all_boundaries = extract_voice_events(part_map, order)
     key_map = build_key_map(score, voice_events, measures, ly_path)
     issues.extend(check_brass_keys(key_map, measures, (ly_path or midi_path).name))
-    slice_records = build_vertical_slices(voice_events, all_boundaries, PART_ORDER)
+    slice_records = build_vertical_slices(voice_events, all_boundaries, order)
 
     # Per-voice range, endurance, and brass mechanics checks
-    for voice_name in PART_ORDER:
+    for voice_name in order:
         events = voice_events[voice_name]
         if not events:
             issues.append(Issue("ERROR", "empty-part", voice_name, "Part has no notes"))
             continue
 
-        lo_str, hi_str = VOICE_RANGES[voice_name]
+        lo_str, hi_str = role_limit(VOICE_RANGES, voice_name)
         lo_midi = pitch.Pitch(lo_str).midi
         hi_midi = pitch.Pitch(hi_str).midi
-        ext_hi_str = EXTENDED_HIGH.get(voice_name)
+        ext_hi_str = role_limit(EXTENDED_HIGH, voice_name)
         ext_hi_midi = pitch.Pitch(ext_hi_str).midi if ext_hi_str else hi_midi
-        flex_lo_str, flex_hi_str = FLEX_SAFE_RANGES[voice_name]
+        flex_lo_str, flex_hi_str = role_limit(FLEX_SAFE_RANGES, voice_name)
         flex_lo_midi = pitch.Pitch(flex_lo_str).midi
         flex_hi_midi = pitch.Pitch(flex_hi_str).midi
 
@@ -288,7 +383,7 @@ def lint_midi(
                 )
 
         # Tier 2 (Flex-safe): Fast 16th-note runs in Parts 4-5
-        if flex_safe and voice_name in {"Trombone", "Tuba"}:
+        if flex_safe and family[voice_name] in {"trombone", "tuba"}:
             fast16_count, fast16_start, prev_end = 0, 0.0, -999.0
             for start, end, dur, _p, _v in events:
                 if dur <= 0.25:
@@ -333,7 +428,7 @@ def lint_midi(
             leap = abs(p2.midi - p1.midi)
             loc = f"{voice_name} {format_loc(s2, measures)}"
 
-            if voice_name in {"Trumpet 1", "Trumpet 2", "Horn"} and gap <= 0.05:
+            if family[voice_name] in {"trumpet", "horn"} and gap <= 0.05:
                 if leap > 12:
                     issues.append(
                         Issue(
@@ -353,7 +448,7 @@ def lint_midi(
                         )
                     )
 
-            if voice_name == "Trombone" and gap <= 0.25 and (d1 <= 0.5 or d2 <= 0.5) and leap >= 5:
+            if family[voice_name] == "trombone" and gap <= 0.25 and (d1 <= 0.5 or d2 <= 0.5) and leap >= 5:
                 far_jump = (p1.midi in TBN_POS_1_2 and p2.midi in TBN_POS_6_7) or (
                     p2.midi in TBN_POS_1_2 and p1.midi in TBN_POS_6_7
                 )
@@ -369,10 +464,10 @@ def lint_midi(
 
     # Shared theory & voice-leading rules (from linter/common.py)
     issues.extend(check_low_interval_limits(slice_records, measures))
-    issues.extend(check_parallel_5ths_8ves(slice_records, PART_ORDER, measures))
-    issues.extend(check_upper_spacing_holes(slice_records, UPPER_VOICES, measures, min_active_voices=4, max_gap=12))
+    issues.extend(check_parallel_5ths_8ves(slice_records, order, measures))
+    issues.extend(check_upper_spacing_holes(slice_records, upper_voices, measures, min_active_voices=4, max_gap=12))
     issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
-    issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, PART_ORDER))
+    issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, order))
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
 
@@ -380,19 +475,20 @@ def lint_midi(
     total_active_beats = 0.0
     tutti_beats = 0.0
     full_harmony_beats = 0.0
-    voice_counts: dict[int, float] = {i: 0.0 for i in range(1, 6)}
+    voice_counts: dict[int, float] = {i: 0.0 for i in range(1, len(order) + 1)}
     chord_timeline: list[tuple[str, str, list[str]]] = []
 
     c4_midi = pitch.Pitch("C4").midi
     c3_midi = pitch.Pitch("C3").midi
     g4_midi = pitch.Pitch("G4").midi
     last_tpt_cross_sig: tuple[int, int] | None = None
+    trombones = [v for v in order if family[v] == "trombone"]
 
     for start, end, meta in slice_records:
         dur = end - start
         total_active_beats += dur
         voice_counts[len(meta)] = voice_counts.get(len(meta), 0.0) + dur
-        if len(meta) == 5:
+        if len(meta) == len(order):
             tutti_beats += dur
         if len({m[2].pitchClass for m in meta.values()}) >= 3:
             full_harmony_beats += dur
@@ -413,8 +509,9 @@ def lint_midi(
                         )
                     )
 
-        if "Tuba" in active and "Trombone" in active:
-            tba_p, tbn_p = active["Tuba"], active["Trombone"]
+        tbn_here = [active[v] for v in trombones if v in active]
+        if "Tuba" in active and tbn_here:
+            tba_p, tbn_p = active["Tuba"], min(tbn_here, key=lambda p: p.midi)
             tb_gap = tbn_p.midi - tba_p.midi
             if tb_gap in {5, 6} and tba_p.midi < c3_midi:
                 issues.append(
@@ -446,20 +543,26 @@ def lint_midi(
         else:
             last_tpt_cross_sig = None
 
-        if "Horn" in active and "Trumpet 2" in active and "Trombone" in active:
-            hn_p = active["Horn"]
-            if c4_midi <= hn_p.midi <= g4_midi:
-                t2_dist = abs(active["Trumpet 2"].midi - hn_p.midi)
-                tb_dist = abs(active["Trombone"].midi - hn_p.midi)
-                if 0 < t2_dist <= 3 and 0 < tb_dist <= 3:
-                    issues.append(
-                        Issue(
-                            "WARN",
-                            "horn-buried",
-                            loc,
-                            f"Horn ({hn_p.nameWithOctave}) tightly crowded by Tpt 2 ({active['Trumpet 2'].nameWithOctave}) and Tbn ({active['Trombone'].nameWithOctave})",
+        # A horn crowded by the parts directly above and below it in the score
+        for idx, hn in enumerate(order):
+            if family[hn] != "horn" or idx == 0 or idx == len(order) - 1:
+                continue
+            above, below = order[idx - 1], order[idx + 1]
+            if hn in active and above in active and below in active:
+                hn_p = active[hn]
+                if c4_midi <= hn_p.midi <= g4_midi:
+                    up_dist = abs(active[above].midi - hn_p.midi)
+                    down_dist = abs(active[below].midi - hn_p.midi)
+                    if 0 < up_dist <= 3 and 0 < down_dist <= 3:
+                        issues.append(
+                            Issue(
+                                "WARN",
+                                "horn-buried",
+                                loc,
+                                f"{hn} ({hn_p.nameWithOctave}) tightly crowded by {SHORT_NAME[above]} "
+                                f"({active[above].nameWithOctave}) and {SHORT_NAME[below]} ({active[below].nameWithOctave})",
+                            )
                         )
-                    )
 
         if len(active) >= 3:
             sorted_pitches = sorted(active.values(), key=lambda p: p.midi)
@@ -468,7 +571,7 @@ def lint_midi(
                 symbol = harmony.chordSymbolFigureFromChord(ch)
             except Exception:
                 symbol = ch.pitchedCommonName
-            voice_str = [active[v].nameWithOctave if v in active else "-" for v in reversed(PART_ORDER)]
+            voice_str = [active[v].nameWithOctave if v in active else "-" for v in reversed(order)]
             if not chord_timeline or chord_timeline[-1][2] != voice_str:
                 chord_timeline.append((loc, symbol, voice_str))
 
@@ -480,20 +583,20 @@ def lint_midi(
                 "WARN",
                 "texture-variety",
                 "Score",
-                f"Tutti (all 5 voices) is {tutti_ratio:.0%} of active music; target <= {max_tutti:.0%} for contrast",
+                f"Tutti (all {len(order)} voices) is {tutti_ratio:.0%} of active music; target <= {max_tutti:.0%} for contrast",
             )
         )
 
     # Tier 3: Melody fidelity & Flex 5 handoffs (shared) + solo-under-trumpets balance
     mel_issues, melody_matched, melody_total, melody_carriers, melody_segments = (
         check_melody_fidelity_and_handoffs(
-            voice_events, ref_midi_path, PART_ORDER, measures, require_handoff=True
+            voice_events, ref_midi_path, order, measures, require_handoff=True
         )
     )
     issues.extend(mel_issues)
 
     for carrier, seg_s, seg_e, cnt in melody_segments:
-        if carrier not in {"Horn", "Trombone"} or cnt < 4:
+        if family[carrier] not in {"horn", "trombone"} or cnt < 4:
             continue
         buried_beats = 0.0
         for s_start, s_end, meta in slice_records:
@@ -568,7 +671,7 @@ def lint_midi(
             )
         )
 
-    note_counts = {v: len(voice_events[v]) for v in PART_ORDER}
+    note_counts = {v: len(voice_events[v]) for v in order}
     min_notes = min(note_counts.values()) if note_counts else 0
     max_notes = max(note_counts.values()) if note_counts else 0
     workload_balance = (min_notes / max_notes) if max_notes > 0 else 0.0
@@ -597,8 +700,8 @@ def lint_midi(
         return m_num
 
     melody_onsets_by_bar: dict[int, set[int]] = {}
-    accomp_onsets_by_bar: dict[str, dict[int, set[int]]] = {v: {} for v in PART_ORDER}
-    for v_name in PART_ORDER:
+    accomp_onsets_by_bar: dict[str, dict[int, set[int]]] = {v: {} for v in order}
+    for v_name in order:
         for start, _end, _dur, _p, _vel in voice_events[v_name]:
             q = round(start * 16)
             bar = onset_measure(start)
@@ -608,7 +711,7 @@ def lint_midi(
                 accomp_onsets_by_bar[v_name].setdefault(bar, set()).add(q)
 
     part_indep: dict[str, float] = {}
-    for v_name in PART_ORDER:
+    for v_name in order:
         bars = accomp_onsets_by_bar[v_name]
         if not bars:
             continue
@@ -631,6 +734,8 @@ def lint_midi(
         )
 
     stats = {
+        "roles": order,
+        "part_roles": list(zip(names, assigned)),
         "total_active_beats": total_active_beats,
         "tutti_ratio": tutti_ratio,
         "harmonic_fullness": harmonic_fullness,
@@ -665,9 +770,17 @@ def main() -> int:
         "--max-tutti",
         type=float,
         default=0.75,
-        help="Maximum allowed tutti (all 5 voices) ratio before warning (default: 0.75)",
+        help="Maximum allowed tutti (all voices) ratio before warning (default: 0.75)",
+    )
+    parser.add_argument(
+        "--roles",
+        help=(
+            "Comma-separated role of each part in score order, when the part names do not tell, "
+            f"e.g. \"Trumpet 1,Trumpet 2,Trumpet 3,Horn,Trombone,Tuba\". Known: {', '.join(ROLE_ORDER)}"
+        ),
     )
     args = parser.parse_args()
+    roles = [r.strip() for r in args.roles.split(",")] if args.roles else None
 
     target = Path(args.score).resolve()
     out_dir = target.parent.parent / "build"
@@ -702,10 +815,13 @@ def main() -> int:
         ly_path=ly_path,
         flex_safe=args.flex_safe,
         max_tutti=args.max_tutti,
+        roles=roles,
     )
     all_issues.extend(lint_issues)
 
     print(f"=== Flex 5 Brass Quintet Lint: {target.name} ===")
+    if stats and stats["roles"] != PART_ORDER:
+        print("Roles: " + ", ".join(f"{name or '?'} = {role}" for name, role in stats["part_roles"]))
     if stats:
         summary_parts = [
             f"Chords: {stats['chord_count']}",
@@ -740,7 +856,8 @@ def main() -> int:
                 )
 
         if args.verbose and stats["timeline"]:
-            print("\nChord timeline (Tuba / Tbn / Horn / Tpt2 / Tpt1):")
+            header = " / ".join(SHORT_NAME[v].replace(" ", "") for v in reversed(stats["roles"]))
+            print(f"\nChord timeline ({header}):")
             for loc, sym, voices in stats["timeline"]:
                 print(f"  {loc:10s} | {sym:20s} | {' '.join(f'{v:4s}' for v in voices)}")
 

@@ -16,7 +16,7 @@ https://jodli.github.io/agentic-sheet-music/
 
 ## Linters
 
-- **`linter/flex5_lint.py`**: Flex-5 brass quintet (`Trumpet 1`, `Trumpet 2`, `Horn`, `Trombone`, `Tuba`). Checks concert-pitch ranges (including `--flex-safe` swap ranges), brass endurance, slide-position traps, low-interval limits, voice leading, melody fidelity/handoffs, harmonic fullness, player workload balance, and accompaniment rhythmic independence.
+- **`linter/flex5_lint.py`**: Flex-5 brass quintet (`Trumpet 1`, `Trumpet 2`, `Horn`, `Trombone`, `Tuba`), also larger brass groups with `Trumpet 3`, `Horn 2` and `Trombone 2` (roles from part names, or `--roles`). Checks concert-pitch ranges (including `--flex-safe` swap ranges), brass endurance, slide-position traps, low-interval limits, voice leading, melody fidelity/handoffs, harmonic fullness, player workload balance, and accompaniment rhythmic independence.
 - **`linter/barbershop_lint.py`**: Barbershop quartet (`TTBB`). Checks BHS vocal ranges, close-harmony spacing, voice crossing, minor-second clashes, melodic leaps, and dominant 7th/9th chord ratio.
 - **`linter/common.py`**: Shared LilyPond compiler wrapper, vertical MIDI slicer, and genre-agnostic counterpoint rules.
 
