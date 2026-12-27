@@ -1226,6 +1226,17 @@ const RULES = [
       de: "Gibt weiter, was LilyPond meldet: Fehler als Fehler, Warnungen (z.B. ein falscher Taktstrich) als Warnung."
     },
     limit: { en: "No LilyPond errors", de: "Keine LilyPond-Fehler" }
+  },
+
+  // --- META ---
+  {
+    id: "rule-docs", ensemble: "shared", severity: "ERROR",
+    title: { en: "Every rule is documented", de: "Jede Regel ist dokumentiert" },
+    desc: {
+      en: "Every rule a linter can report needs an entry on this page, in English and German. Also finds entries for rules that no longer exist.",
+      de: "Jede Regel, die ein Linter melden kann, braucht einen Eintrag auf dieser Seite, auf Englisch und Deutsch. Findet auch Einträge zu Regeln, die es nicht mehr gibt."
+    },
+    limit: { en: "One entry per rule", de: "Ein Eintrag pro Regel" }
   }
 ];
 
