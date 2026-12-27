@@ -30,6 +30,9 @@ uv sync
 # Flex-5 brass quintet (with swap-safe ranges and reference melody check)
 uv run python linter/flex5_lint.py -v --flex-safe --reference path/to/melody.ly path/to/quintet.ly
 
+# Without a reference melody: say where the tune is (or let the linter suggest it)
+uv run python linter/flex5_lint.py --tune-part "Horn:5-17, Trumpet 1:18-32" path/to/quintet.ly
+
 # Barbershop TTBB quartet
 uv run python linter/barbershop_lint.py -v path/to/quartet.ly
 ```

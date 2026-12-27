@@ -22,6 +22,7 @@ _LINTER_DIR = str(Path(__file__).resolve().parent)
 if _LINTER_DIR not in sys.path:
     sys.path.insert(0, _LINTER_DIR)
 
+from tune_detect import stretches_to_spec, suggest_tune  # noqa: E402
 from common import (  # noqa: E402
     Issue,
     KeySpan,
@@ -143,12 +144,112 @@ def assign_roles(names: list[str], given: list[str] | None = None) -> list[str]:
     return roles
 
 
+TUNE_SPEC_HELP = (
+    'where the tune is, when there is no reference: one part for the whole piece ("Trumpet 1", or "1" '
+    'for the top part) or bar ranges per part ("Horn:5-17, Trumpet 2:18-20, none:78-83")'
+)
+
+
+def resolve_part(token: str, order: list[str]) -> str | None:
+    """A part named by the user: role ('Trombone'), short name ('Tpt 1'), instrument word
+    ('Baritone') or position from the top ('1')."""
+    low = token.strip().lower()
+    if low.isdigit():
+        n = int(low)
+        return order[n - 1] if 1 <= n <= len(order) else None
+    for role in order:
+        if low in (role.lower(), SHORT_NAME[role].lower()):
+            return role
+    fam, num = guess_role(low)
+    if fam is None:
+        return None
+    candidates = [r for r in order if ROLE_FAMILY[r] == fam]
+    if num is None:
+        return candidates[0] if len(candidates) == 1 else None
+    role = role_name(fam, num)
+    return role if role in order else None
+
+
+def tune_segments_from_spec(spec: str, order: list[str], measures, voice_events):
+    """Melody segments (part, start, end, note count) from what the user said about the tune.
+
+    Returns (segments, problem); problem is None when the whole spec was understood."""
+    if not measures:
+        return [], "score has no bars"
+    bar_span = {num: (s, e) for s, e, num in measures}
+    # the measure map runs past the last note; the score ends with the last bar that has a note
+    piece_end = max((ev[1] for evs in voice_events.values() for ev in evs), default=measures[-1][1])
+    first_bar, last_bar = measures[0][2], bar_at(piece_end - 1e-3, measures)
+    segments = []
+    for item in re.split(r"[,;]", spec):
+        if not item.strip():
+            continue
+        part_tok, _, range_tok = item.partition(":")
+        if part_tok.strip().lower() in ("none", "-"):
+            continue  # stretch without a tune: simply no segment
+        role = resolve_part(part_tok, order)
+        if role is None:
+            return [], f"unknown part '{part_tok.strip()}' (parts: {', '.join(order)}, or 1-{len(order)} from the top)"
+        if range_tok.strip():
+            m = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+))?\s*", range_tok)
+            if not m:
+                return [], f"bar range '{range_tok.strip()}' not understood (use e.g. 5-17)"
+            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        else:
+            a, b = first_bar, last_bar
+        if a not in bar_span or b not in bar_span or b < a or b > last_bar:
+            return [], f"bars {a}-{b} outside the score (bars {first_bar}-{last_bar})"
+        seg_s, seg_e = bar_span[a][0], bar_span[b][1]
+        count = sum(1 for ev in voice_events.get(role, []) if seg_s <= ev[0] < seg_e)
+        segments.append((role, seg_s, seg_e, count))
+    segments.sort(key=lambda seg: seg[1])
+    return segments, None
+
+
+def ask_for_tune(suggestion: str | None, stdout=sys.stdout) -> tuple[str | None, str | None]:
+    """Ask in a terminal where the tune is, offering the tune detected from the notes. Returns
+    (reference path, tune spec); both None to go on without the tune rules. Only called when
+    someone is at the keyboard."""
+    lines = [
+        "",
+        "The linter does not know where the tune is. Some rules need it (melody-buried, "
+        "rhythmic-variety, rhythmic-independence, spacing-hole).",
+    ]
+    if suggestion:
+        lines += [
+            "Detected from the notes (right in about 80-95% of bars in tests, so please check):",
+            f"  {suggestion}",
+            "  1) use the detected tune",
+            "  2) type where the tune is instead: one part (Trumpet 1, or 1 for the top part) or bar",
+            "     ranges per part (Horn:5-17, Trumpet 2:18-20); to correct the detected list, copy and edit it",
+        ]
+    else:
+        lines += [
+            "  (nothing detected)",
+            "  2) type where the tune is: one part (Trumpet 1, or 1 for the top part) or bar ranges "
+            "per part (Horn:5-17, Trumpet 2:18-20)",
+        ]
+    lines += ["  3) use a reference file with the tune (.mid or .ly)", "  Enter) go on without the tune rules"]
+    print("\n".join(lines), file=stdout)
+    choice = input("Choice: ").strip()
+    if choice == "1" and suggestion:
+        return None, suggestion
+    if choice == "2":
+        spec = input("Where is the tune? ").strip()
+        return None, spec or None
+    if choice == "3":
+        path = input("Reference file: ").strip().strip('"')
+        return path or None, None
+    return None, None
+
+
 def lint_midi(
     midi_path: Path,
     ref_midi_path: Path | None = None,
     flex_safe: bool = False,
     max_tutti: float = 0.75,
     roles: list[str] | None = None,
+    tune_spec: str | None = None,
 ) -> tuple[list[Issue], dict[str, object]]:
     score = converter.parse(str(midi_path))
     parts = list(score.parts)
@@ -401,7 +502,6 @@ def lint_midi(
     # Shared theory & voice-leading rules (from linter/common.py)
     issues.extend(check_low_interval_limits(slice_records, measures))
     issues.extend(check_parallel_5ths_8ves(slice_records, order, measures))
-    issues.extend(check_upper_spacing_holes(slice_records, upper_voices, measures, min_active_voices=4, max_gap=12))
     issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
     issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, order))
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
@@ -530,6 +630,13 @@ def lint_midi(
         )
     )
     issues.extend(mel_issues)
+    tune_source = "reference" if melody_segments else None
+    if not melody_segments and tune_spec:
+        melody_segments, spec_problem = tune_segments_from_spec(tune_spec, order, measures, voice_events)
+        if spec_problem:
+            issues.append(Issue("ERROR", "tune-spec", "--tune-part", spec_problem))
+        elif melody_segments:
+            tune_source = "spec"
 
     for carrier, seg_s, seg_e, cnt in melody_segments:
         if ROLE_FAMILY[carrier] not in {"horn", "trombone"} or cnt < 4:
@@ -556,17 +663,39 @@ def lint_midi(
                 )
             )
 
+    # Holes inside the harmony layer only: the tune on top is another layer
+    def tune_part_at(t: float) -> str | None:
+        inside = [c for c, s_s, s_e, _n in melody_segments if s_s - 0.05 <= t <= s_e]
+        if inside:
+            return inside[-1]  # at a handover the newer segment wins
+        return next((c for c, s_s, s_e, _n in melody_segments if s_s - 0.05 <= t <= s_e + 0.5), None)
+
+    issues.extend(
+        check_upper_spacing_holes(
+            slice_records, upper_voices, measures, min_active_voices=4, max_gap=12,
+            melody_at=tune_part_at if melody_segments else None, skip_top=not melody_segments,
+        )
+    )
+
     # Tier 3: Homophonic block-chord fatigue (rhythmic-variety)
-    def active_melody_voice(t: float) -> str:
+    # Without a tune (no --reference) the tune-based checks are skipped instead of guessing a part.
+    tune_known = bool(melody_segments)
+    tune_suggestion = None
+    if not tune_known:
+        stretches = suggest_tune(measures, voice_events, slice_records, order, "Tuba")
+        tune_suggestion = stretches_to_spec(stretches) if stretches else None
+    skipped_without_tune = [] if tune_known else ["melody-buried", "rhythmic-variety", "rhythmic-independence"]
+
+    def active_melody_voice(t: float) -> str | None:
         for carrier, seg_s, seg_e, _cnt in melody_segments:
             if seg_s - 0.05 <= t <= seg_e + 0.5:
                 return carrier
-        return "Trumpet 1"
+        return None
 
     # Measured in bars, not quarters, so 6/8 and 3/4 count right: a block note lasts at least half a
     # bar (a half note in 4/4, a dotted quarter in 6/8), and the warning comes after more than 4 bars.
     block_run, block_start, block_reported, prev_slice_end = 0.0, 0.0, False, -999.0  # block_run in bars
-    for s_start, s_end, meta in slice_records:
+    for s_start, s_end, meta in (slice_records if tune_known else []):
         mel_v = active_melody_voice(s_start)
         accomp = {v: m for v, m in meta.items() if v != mel_v}
         bar_len = bar_len_at(s_start)
@@ -638,7 +767,7 @@ def lint_midi(
                 accomp_onsets_by_bar[v_name].setdefault(bar, set()).add(q)
 
     part_indep: dict[str, float] = {}
-    for v_name in order:
+    for v_name in (order if tune_known else []):
         bars = accomp_onsets_by_bar[v_name]
         if not bars:
             continue
@@ -649,7 +778,7 @@ def lint_midi(
             inter_n += len(a_set & m_set)
             union_n += len(a_set | m_set)
         part_indep[v_name] = 1.0 - (inter_n / union_n) if union_n > 0 else 0.0
-    rhythmic_independence = (sum(part_indep.values()) / len(part_indep)) if part_indep else 0.0
+    rhythmic_independence = (sum(part_indep.values()) / len(part_indep)) if part_indep else None
     if part_indep and rhythmic_independence < 0.25:
         issues.append(
             Issue(
@@ -669,6 +798,11 @@ def lint_midi(
         "note_counts": note_counts,
         "workload_balance": workload_balance,
         "rhythmic_independence": rhythmic_independence,
+        "tune_known": tune_known,
+        "tune_source": tune_source,
+        "tune_spec": tune_spec,
+        "tune_suggestion": tune_suggestion,
+        "skipped_without_tune": skipped_without_tune,
         "part_independence": part_indep,
         "voice_counts": voice_counts,
         "chord_count": len(chord_timeline),
@@ -683,11 +817,52 @@ def lint_midi(
     return issues, stats
 
 
+def format_tune_line(stats: dict, reference: str | None) -> str:
+    """Where the tune is and where that knowledge comes from, for the report header."""
+    if not stats.get("tune_known"):
+        why = ("reference matched no notes" if reference
+               else "--tune-part not understood, see tune-spec" if stats.get("tune_spec") else "not given")
+        return (
+            f"unknown ({why}): {', '.join(stats['skipped_without_tune'])} skipped; "
+            "spacing-hole leaves out the top part. Tell the linter with --reference FILE or "
+            '--tune-part "Trumpet 1" / "Horn:5-17, Trumpet 2:18-20"'
+        ) + (
+            f'\n      detected from the notes, unconfirmed (check, then pass it): --tune-part "{stats["tune_suggestion"]}"'
+            if stats.get("tune_suggestion") else ""
+        )
+    merged: list[list] = []  # neighbouring stretches of the same part shown as one
+    for v, s, e, cnt in stats["melody_segments"]:
+        if cnt < 4:
+            continue
+        if merged and merged[-1][0] == v:
+            merged[-1][2] = e
+        else:
+            merged.append([v, s, e])
+    # a stretch ending exactly on a barline belongs to the bar before it
+    def bars(s, e):
+        a, b = bar_at(s, stats["measures"]), bar_at(e - 1e-3, stats["measures"])
+        return f"m.{a}" if a == b else f"m.{a}-{b}"
+    segs = [f"{SHORT_NAME[v]} {bars(s, e)}" for v, s, e in merged]
+    shown = ", ".join(segs[:10]) + (f", ... ({len(segs)} stretches, see -v)" if len(segs) > 10 else "")
+    if stats.get("tune_source") == "spec":
+        if stats.get("tune_origin") == "confirmed":
+            return f"{shown} (detected from the notes, confirmed by you)"
+        given = stats["tune_spec"]
+        return f"{shown} (as given: --tune-part \"{given}\")" if len(given) <= 60 else f"{shown} (as given with --tune-part)"
+    return f"{shown} (reference {Path(reference).name}, {stats['melody_matched']}/{stats['melody_total']} notes found)"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Flex 5 Brass Quintet Linter")
     parser.add_argument("score", help="Path to .ly or .mid score")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print melody handoffs and chord timeline")
-    parser.add_argument("--reference", help="Optional reference melody .ly or .mid for fidelity check")
+    tune_group = parser.add_mutually_exclusive_group()
+    tune_group.add_argument("--reference", help="Optional reference melody .ly or .mid for fidelity check")
+    tune_group.add_argument("--tune-part", help=TUNE_SPEC_HELP.capitalize())
+    parser.add_argument(
+        "--no-ask", action="store_true",
+        help="Never ask where the tune is, even in a terminal (asked only when neither option is given)",
+    )
     parser.add_argument(
         "--flex-safe",
         action="store_true",
@@ -723,24 +898,34 @@ def main() -> int:
     else:
         midi_path = target
 
-    ref_midi: Path | None = None
-    if args.reference:
-        ref_path = Path(args.reference).resolve()
-        if ref_path.suffix == ".ly":
-            ref_midi, ref_issues = compile_lilypond(ref_path, out_dir)
-            for ri in ref_issues:
-                if ri.severity == "ERROR":
-                    all_issues.append(ri)
-        else:
-            ref_midi = ref_path
+    def run(reference: str | None, tune_part: str | None):
+        ref_midi: Path | None = None
+        ref_errors: list[Issue] = []
+        if reference:
+            ref_path = Path(reference).resolve()
+            if ref_path.suffix == ".ly":
+                ref_midi, ref_issues = compile_lilypond(ref_path, out_dir)
+                ref_errors = [ri for ri in ref_issues if ri.severity == "ERROR"]
+            else:
+                ref_midi = ref_path
+        found, st = lint_midi(
+            midi_path, ref_midi, flex_safe=args.flex_safe,
+            max_tutti=args.max_tutti, roles=roles, tune_spec=tune_part,
+        )
+        return ref_errors + found, st
 
-    lint_issues, stats = lint_midi(
-        midi_path,
-        ref_midi,
-        flex_safe=args.flex_safe,
-        max_tutti=args.max_tutti,
-        roles=roles,
-    )
+    lint_issues, stats = run(args.reference, args.tune_part)
+    # Nobody said where the tune is: offer the detected tune and ask, but only when a person is at
+    # the terminal (scripts and agents capture the output; they get the suggestion in the Tune: line)
+    if (stats and not stats["tune_known"] and not (args.reference or args.tune_part or args.no_ask)
+            and sys.stdin.isatty() and sys.stdout.isatty()):
+        suggestion = stats.get("tune_suggestion")
+        answer_ref, answer_spec = ask_for_tune(suggestion)
+        if answer_ref or answer_spec:
+            args.reference, args.tune_part = answer_ref, answer_spec
+            lint_issues, stats = run(args.reference, args.tune_part)
+            if stats and answer_spec and answer_spec == suggestion:
+                stats["tune_origin"] = "confirmed"
     all_issues.extend(lint_issues)
 
     print(f"=== Flex 5 Brass Quintet Lint: {target.name} ===")
@@ -752,7 +937,7 @@ def main() -> int:
             f"Tutti: {stats['tutti_ratio']:.0%}",
             f"Fullness: {stats['harmonic_fullness']:.0%}",
             f"Balance: {stats['workload_balance']:.2f}",
-            f"Indep: {stats['rhythmic_independence']:.0%}",
+            "Indep: " + (f"{stats['rhythmic_independence']:.0%}" if stats["rhythmic_independence"] is not None else "n/a"),
         ]
         if stats["melody_total"]:
             carriers = ", ".join(f"{k}:{v}" for k, v in stats["melody_carriers"].items())
@@ -761,14 +946,16 @@ def main() -> int:
             )
         print(" | ".join(summary_parts))
         print("Keys: " + ", ".join(f"{k.name} from m.{bar_at(k.start, stats['measures'])}" for k in stats["key_map"]))
+        print("Tune: " + format_tune_line(stats, args.reference))
 
         if args.verbose and stats.get("note_counts"):
             nc_str = ", ".join(f"{k}:{v}" for k, v in stats["note_counts"].items())
-            ind_str = ", ".join(f"{k}:{v:.0%}" for k, v in stats["part_independence"].items())
+            ind_str = ", ".join(f"{k}:{v:.0%}" for k, v in stats["part_independence"].items()) or "tune unknown"
             print(f"\nOrchestration metrics:")
             print(f"  Harmonic fullness (>=3 PCs): {stats['harmonic_fullness']:.0%} (target 60-80%)")
             print(f"  Player workload balance:     {stats['workload_balance']:.2f} ({nc_str})")
-            print(f"  Rhythmic independence:       {stats['rhythmic_independence']:.0%} ({ind_str})")
+            indep = stats["rhythmic_independence"]
+            print(f"  Rhythmic independence:       {f'{indep:.0%}' if indep is not None else 'n/a'} ({ind_str})")
 
         if args.verbose and stats.get("melody_segments"):
             print("\nMelody handoffs:")

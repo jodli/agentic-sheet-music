@@ -874,8 +874,8 @@ const RULES = [
     id: "spacing-hole", ensemble: "flex5", severity: "WARN",
     title: { en: "No hollow spacing gaps", de: "Keine Löcher in den Oberstimmen" },
     desc: {
-      en: "Warns when two adjacent upper voices are more than an octave apart during a full chord, leaving a hollow middle.",
-      de: "Warnt, wenn zwei benachbarte Oberstimmen im vollen Akkord mehr als eine Oktave auseinanderliegen."
+      en: "Warns when two adjacent parts of the harmony layer are more than an octave apart during a full chord, leaving a hollow middle. The tune on top is a separate layer and is left out (without a known tune, the top part is left out).",
+      de: "Warnt, wenn zwei benachbarte Stimmen der Harmonieschicht im vollen Akkord mehr als eine Oktave auseinanderliegen. Die Melodie oben ist eine eigene Schicht und zählt nicht (ist die Melodie unbekannt, zählt die oberste Stimme nicht)."
     },
     limit: { en: "Upper gap <= 12 st", de: "Abstand <= Oktave" }
   },
@@ -1085,8 +1085,8 @@ const RULES = [
     id: "rhythmic-variety", ensemble: "flex5", severity: "WARN",
     title: { en: "Avoid static block-chord fatigue", de: "Keine starren Blockakkorde" },
     desc: {
-      en: "Flags accompaniment locked in long block chords for more than 4 consecutive bars: at least 3 accompanying parts attack together, each note lasting at least half a bar (a half note in 4/4, a dotted quarter in 6/8). Counted in real bars, so 6/8 and 3/4 work too.",
-      de: "Warnt, wenn die Begleitung länger als 4 Takte nur aus langen Blockakkorden besteht: mindestens 3 Begleitstimmen setzen gemeinsam ein, jeder Ton mindestens einen halben Takt lang (Halbe im 4/4, punktierte Viertel im 6/8). Gezählt in echten Takten, also auch für 6/8 und 3/4 richtig."
+      en: "Flags accompaniment locked in long block chords for more than 4 consecutive bars: at least 3 accompanying parts attack together, each note lasting at least half a bar (a half note in 4/4, a dotted quarter in 6/8). Counted in real bars, so 6/8 and 3/4 work too. Needs the tune (--reference or --tune-part).",
+      de: "Warnt, wenn die Begleitung länger als 4 Takte nur aus langen Blockakkorden besteht: mindestens 3 Begleitstimmen setzen gemeinsam ein, jeder Ton mindestens einen halben Takt lang (Halbe im 4/4, punktierte Viertel im 6/8). Gezählt in echten Takten, also auch für 6/8 und 3/4 richtig. Braucht die Melodie (--reference oder --tune-part)."
     },
     limit: { en: "<= 4 bars static pads", de: "Max. 4 Takte starre Flächen" }
   },
@@ -1112,8 +1112,8 @@ const RULES = [
     id: "rhythmic-independence", ensemble: "flex5", severity: "WARN",
     title: { en: "Independent accompaniment rhythm", de: "Eigenstaendige Begleitrhythmik" },
     desc: {
-      en: "Measures how distinct the accompaniment's attacks are from the melody's rhythm, rewarding grooves, pulses, and fills.",
-      de: "Misst, wie eigenständig die Einsätze der Begleitung gegenüber der Melodie sind (Groove, Puls und Einwürfe)."
+      en: "Measures how distinct the accompaniment's attacks are from the melody's rhythm, rewarding grooves, pulses, and fills. Needs the tune (--reference or --tune-part).",
+      de: "Misst, wie eigenständig die Einsätze der Begleitung gegenüber der Melodie sind (Groove, Puls und Einwürfe). Braucht die Melodie (--reference oder --tune-part)."
     },
     limit: { en: "Independence >= 25%", de: "Eigenständigkeit >= 25%" }
   },
