@@ -912,8 +912,8 @@ const RULES = [
     id: "instrument-range", ensemble: "flex5", severity: "ERROR",
     title: { en: "Playable brass range", de: "Spielbarer Tonumfang" },
     desc: {
-      en: "Rejects notes outside each instrument's physical range (Tpt 1 F3-G5, Tpt 2 F3-D5, Horn F2-Bb4, Tbn E2-Bb4, Tba E1-C4).",
-      de: "Verhindert unspielbare Töne außerhalb des Tonumfangs (Trp 1 F3-G5, Trp 2 F3-D5, Horn F2-Bb4, Pos E2-Bb4, Tuba E1-C4)."
+      en: "Rejects notes above the upper zone of the register model (Tpt 1 F3-G5, Tpt 2/3 F3-Eb5, Horn F2-Bb4, Tbn E2-Bb4, Tba E1-C4) or below the range. Calibrated on Scharnagl's The Story.",
+      de: "Meldet Töne oberhalb der oberen Lage des Registermodells (Trp 1 F3-G5, Trp 2/3 F3-Es5, Horn F2-B4, Pos E2-B4, Tuba E1-C4) oder unterhalb des Umfangs. Abgeglichen an Scharnagls The Story."
     },
     limit: { en: "Hard physical bounds", de: "Feste Instrumentengrenzen" }
   },
@@ -921,10 +921,10 @@ const RULES = [
     id: "instrument-range-high", ensemble: "flex5", severity: "WARN",
     title: { en: "Above community brass ceiling", de: "Über Laien-Höhengrenze" },
     desc: {
-      en: "Warns when Trumpet 1 goes above concert F5 or Trombone above F4: playable by pros, tiring for community bands.",
-      de: "Warnt, wenn Trompete 1 über klingend F5 oder Posaune über F4 geht: für Profis machbar, für Laien anstrengend."
+      en: "Warns when Trombone goes above F4 (up to Bb4) or Tuba above C#3 (up to C4): above the upper zone, playable but risky.",
+      de: "Warnt, wenn die Posaune über F4 (bis B4) oder die Tuba über Cis3 (bis C4) geht: oberhalb der oberen Lage, spielbar, aber riskant."
     },
-    limit: { en: "Tpt 1 <= F5, Tbn <= F4", de: "Trp 1 <= F5, Pos <= F4" }
+    limit: { en: "Tbn <= F4, Tba <= C#3", de: "Pos <= F4, Tuba <= Cis3" }
   },
   {
     id: "flex-safe-range", ensemble: "flex5", severity: "WARN",
@@ -957,10 +957,10 @@ const RULES = [
     id: "high-register-fatigue", ensemble: "flex5", severity: "WARN",
     title: { en: "High-register chop fatigue", de: "Ermüdung in hoher Lage" },
     desc: {
-      en: "Warns if Trumpet 1 stays above D5 or Horn stays above G4 for more than 2 bars straight without dropping down.",
-      de: "Warnt, wenn Trompete 1 über D5 oder Horn über G4 länger als 2 Takte am Stück in der Hoehe bleiben."
+      en: "Register model: every part has a comfortable top (Tpt 1 D5, Tpt 2/3 C5, Horn G4, Tbn Eb4, Tba Bb2); above it is the upper zone, allowed in moderation. Warns when a part stays in its upper zone longer than its allowance (lead trumpet 5 bars, all others 2 bars). Calibrated on The Story.",
+      de: "Registermodell: jede Stimme hat eine bequeme Obergrenze (Trp 1 D5, Trp 2/3 C5, Horn G4, Pos Es4, Tuba B2); darüber liegt die obere Lage, in Maßen erlaubt. Warnt, wenn eine Stimme länger als erlaubt dort bleibt (1. Trompete 5 Takte, alle anderen 2 Takte)."
     },
-    limit: { en: "<= 2 bars above D5 / G4", de: "Max. 2 Takte > D5 / G4" }
+    limit: { en: "Upper zone: lead 5 bars, others 2 bars", de: "Obere Lage: 1. Trp 5 Takte, sonst 2 Takte" }
   },
   {
     id: "wide-lip-leap", ensemble: "flex5", severity: "WARN",
@@ -982,12 +982,12 @@ const RULES = [
   },
   {
     id: "tuba-low-tessitura", ensemble: "flex5", severity: "WARN",
-    title: { en: "Tuba low-register tessitura", de: "Tiefe Tuba-Grundlage" },
+    title: { en: "Tuba low-register tessitura (retired)", de: "Tiefe Tuba-Grundlage (abgeschaltet)" },
     desc: {
-      en: "Warns if more than 30% of the Tuba part sits below C2. Keeping most bass lines in C2-Bb2 gives punchier tone.",
-      de: "Warnt, wenn mehr als 30% der Tubastimme unter C2 liegen. Zwischen C2 und Bb2 klingt der Bass klarer und präziser."
+      en: "Retired 2026-12-26: no longer a warning; the share below C2 is shown with -v for information. A professional brass sextet (\"The Story\") writes 50% of its tuba part below C2 (Ab1, Bb1, Gb1 are the tuba's home in Db major). Real low-register problems are covered by instrument-range, low-interval-limit and tuba-muddy-run.",
+      de: "Seit 26.12.2026 keine Warnung mehr; der Anteil unter C2 wird mit -v nur zur Information angezeigt. Ein Profi-Blechbläsersextett (\"The Story\") schreibt 50% seiner Tubastimme unter C2 (As1, B1, Ges1 sind in Des-Dur das Zuhause der Tuba). Echte Probleme in der Tiefe prüfen instrument-range, low-interval-limit und tuba-muddy-run."
     },
-    limit: { en: "<= 30% below C2", de: "Max. 30% unter C2" }
+    limit: { en: "Retired: share below C2 shown with -v only", de: "Abgeschaltet: Anteil unter C2 nur mit -v" }
   },
   {
     id: "tuba-muddy-run", ensemble: "flex5", severity: "WARN",
@@ -1029,12 +1029,12 @@ const RULES = [
   },
   {
     id: "trumpet-crossing", ensemble: "flex5", severity: "WARN",
-    title: { en: "Trumpet 2 stays below Trumpet 1", de: "Trompete 2 bleibt unter Trompete 1" },
+    title: { en: "Trumpet 2 stays below Trumpet 1 (retired)", de: "Trompete 2 bleibt unter Trompete 1 (abgeschaltet)" },
     desc: {
-      en: "Flags passages where Trumpet 2 crosses above Trumpet 1, keeping lead and harmony roles clear.",
-      de: "Meldet Stellen, an denen Trompete 2 über Trompete 1 kreuzt, damit Fuehrung und zweite Stimme klar bleiben."
+      en: "Retired 2026-12-26: crossing is not checked any more. The tune may move freely between parts (The Story has 92 crossings), and a low part climbing too high is caught by the register model (instrument-range, high-register-fatigue).",
+      de: "Seit 26.12.2026 abgeschaltet: Stimmkreuzungen werden nicht mehr geprüft. Die Melodie darf frei durch die Stimmen wandern (The Story hat 92 Kreuzungen); eine tiefe Stimme, die zu hoch steigt, fängt das Registermodell ab."
     },
-    limit: { en: "Tpt 2 <= Tpt 1", de: "Trp 2 <= Trp 1" }
+    limit: { en: "Retired: not checked", de: "Abgeschaltet: wird nicht geprüft" }
   },
   {
     id: "horn-buried", ensemble: "flex5", severity: "WARN",

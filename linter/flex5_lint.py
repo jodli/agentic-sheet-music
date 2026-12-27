@@ -66,19 +66,44 @@ SHORT_NAME = {
 # that overrides "Horn" covers "Horn 2" as well.
 INHERITS = {"Trumpet 3": "Trumpet 2", "Horn 2": "Horn", "Trombone 2": "Trombone"}
 
-# Practical concert-pitch ranges for community / wind-band brass quintet
+# Register model (concert pitch), calibrated 2026-12-26 on Scharnagl's sextet "The Story":
+#   comfortable  up to COMFORTABLE_TOP - no limit;
+#   upper zone   above it, up to the VOICE_RANGES top - allowed in moderation (UPPER_ALLOWANCE_BARS);
+#   above        VOICE_RANGES top - WARN up to EXTENDED_HIGH, ERROR above it (or above the top
+#                when there is no extended ceiling).
+# Crossing between parts is not checked: the tune may move freely, and a low part climbing too
+# high is caught by these register checks whether it crosses another part or not.
 VOICE_RANGES: dict[str, tuple[str, str]] = {
-    "Trumpet 1": ("F3", "F5"),
-    "Trumpet 2": ("F3", "D5"),
-    "Horn": ("F2", "Bb4"),
+    "Trumpet 1": ("F3", "G5"),  # The Story: G5 at the climax after the key change
+    "Trumpet 2": ("F3", "Eb5"),  # The Story: Eb5 at the climax
+    "Horn": ("F2", "Bb4"),  # French horn
     "Trombone": ("E2", "F4"),
-    "Tuba": ("E1", "C4"),
+    "Tuba": ("E1", "C#3"),
 }
 
-# Extended / advanced concert-pitch ceilings (WARN between practical and extended, ERROR above)
+# Extended ceilings: WARN between the VOICE_RANGES top and this, ERROR above
 EXTENDED_HIGH: dict[str, str] = {
-    "Trumpet 1": "G5",  # written A5 for Bb trumpet
     "Trombone": "Bb4",
+    "Tuba": "C4",
+}
+
+# Top of the comfortable register; above it a part is in its upper zone
+COMFORTABLE_TOP: dict[str, str] = {
+    "Trumpet 1": "D5",
+    "Trumpet 2": "C5",
+    "Horn": "G4",
+    "Trombone": "Eb4",
+    "Tuba": "Bb2",
+}
+
+# Longest stretch (bars) a part may stay in its upper zone; The Story: lead trumpet 4.5 bars at
+# the climax, Tp2 1.5, baritone/trombone 0.5, tuba 1.8
+UPPER_ALLOWANCE_BARS: dict[str, float] = {
+    "Trumpet 1": 5.0,
+    "Trumpet 2": 2.0,
+    "Horn": 2.0,
+    "Trombone": 2.0,
+    "Tuba": 2.0,
 }
 
 # True Flex 5 substitution-safe concert-pitch ranges (brass + woodwind + string swap safe)
@@ -122,7 +147,8 @@ def check_brass_keys(key_map: list[KeySpan], measures, where: str) -> list[Issue
 
 
 def role_limit(table: dict, role: str):
-    """A role's entry in VOICE_RANGES / EXTENDED_HIGH / FLEX_SAFE_RANGES, inherited if it has none."""
+    """A role's entry in VOICE_RANGES / EXTENDED_HIGH / FLEX_SAFE_RANGES / COMFORTABLE_TOP /
+    UPPER_ALLOWANCE_BARS, inherited if it has none."""
     return table.get(role) or table.get(INHERITS.get(role, ""))
 
 
@@ -341,6 +367,7 @@ def lint_midi(
     slice_records = build_vertical_slices(voice_events, all_boundaries, order)
 
     # Per-voice range, endurance, and brass mechanics checks
+    tuba_low_share: float | None = None  # information only (-v)
     for voice_name in order:
         events = voice_events[voice_name]
         if not events:
@@ -372,7 +399,7 @@ def lint_midi(
                         "WARN",
                         "instrument-range-high",
                         f"{voice_name} {format_loc(start, measures)}",
-                        f"{p.nameWithOctave} above community {voice_name} ceiling {hi_str} (within extended ceiling {ext_hi_str})",
+                        f"{p.nameWithOctave} above the {voice_name} upper zone (top {hi_str}; extended ceiling {ext_hi_str})",
                     )
                 )
             elif flex_safe and (p.midi < flex_lo_midi or p.midi > flex_hi_midi):
@@ -408,43 +435,40 @@ def lint_midi(
                 )
             )
 
-        # Tier 2: High-register fatigue for Trumpet 1 (> D5) and Horn (> G4)
-        high_thresh = {"Trumpet 1": pitch.Pitch("D5").midi, "Horn": pitch.Pitch("G4").midi}.get(voice_name)
-        if high_thresh is not None:
-            hi_run, hi_start, prev_end = 0.0, 0.0, -999.0
-            for start, end, dur, p, _v in events:
-                if p.midi > high_thresh:
-                    hi_run = (hi_run + dur) if (start - prev_end < 0.5) else dur
-                    if start - prev_end >= 0.5:
-                        hi_start = start
-                    prev_end = end
-                    if hi_run / bar_len_at(hi_start) > 2.0 + 1e-6:
-                        issues.append(
-                            Issue(
-                                "WARN",
-                                "high-register-fatigue",
-                                f"{voice_name} {format_loc(hi_start, measures)}",
-                                f"Sustained high register (> {'D5' if voice_name == 'Trumpet 1' else 'G4'}) for {hi_run / bar_len_at(hi_start):.1f} bars",
-                            )
-                        )
-                        hi_run = -999.0
+        # Tier 2: Too long in the upper zone (above COMFORTABLE_TOP). Upper-zone notes less than
+        # half a beat apart count as one stretch; a stretch is measured in bars of its own metre.
+        comf_str = role_limit(COMFORTABLE_TOP, voice_name)
+        allowance = role_limit(UPPER_ALLOWANCE_BARS, voice_name)
+        if comf_str and allowance:
+            comf_midi = pitch.Pitch(comf_str).midi
+            stretches: list[list[float]] = []
+            for start, end, _dur, p, _v in events:
+                if p.midi <= comf_midi:
+                    continue
+                if stretches and start - stretches[-1][1] < 0.5:
+                    stretches[-1][1] = max(stretches[-1][1], end)
                 else:
-                    hi_run = 0.0
+                    stretches.append([start, end])
+            for st_start, st_end in stretches:
+                bars = (st_end - st_start) / bar_len_at(st_start)
+                if bars > allowance + 1e-6:
+                    issues.append(
+                        Issue(
+                            "WARN",
+                            "high-register-fatigue",
+                            f"{voice_name} {format_loc(st_start, measures)}",
+                            f"{bars:.1f} bars in the upper register (above {comf_str}) without a break; "
+                            f"allowance {allowance:g} bars",
+                        )
+                    )
 
-        # Tier 2: Tuba low-register agility check (fast runs <= 8th below C2) & low tessitura
+        # Tier 2: Tuba low-register agility check (fast runs <= 8th below C2). The share below C2 is only
+        # reported (-v): retired as a warning 2026-12-26, Scharnagl's tuba part in "The Story" sits 50% below C2.
         if voice_name == "Tuba":
             c2_midi = pitch.Pitch("C2").midi
             total_tuba_dur = sum(dur for _s, _e, dur, _p, _v in events)
             low_tuba_dur = sum(dur for _s, _e, dur, p, _v in events if p.midi < c2_midi)
-            if total_tuba_dur > 0 and (low_tuba_dur / total_tuba_dur) > 0.30:
-                issues.append(
-                    Issue(
-                        "WARN",
-                        "tuba-low-tessitura",
-                        "Tuba",
-                        f"{low_tuba_dur / total_tuba_dur:.0%} of Tuba duration sits below C2; keep most bass writing in C2-Bb2 for clean acoustic and MIDI tone",
-                    )
-                )
+            tuba_low_share = low_tuba_dur / total_tuba_dur if total_tuba_dur > 0 else None
             low_fast_count, low_fast_start, prev_end = 0, 0.0, -999.0
             for start, end, dur, p, _v in events:
                 if p.midi < c2_midi and dur <= 0.5:
@@ -571,7 +595,7 @@ def lint_midi(
     issues.extend(check_chord_completeness(slice_records, measures, min_voices=4, min_beats=2.0))
     issues.extend(check_final_cadence_root(slice_records, "Tuba", min_voices=3))
 
-    # Brass-specific vertical checks (Tuba lowest, Tuba-Trombone spacing, Trumpet crossing, Horn buried, Tutti)
+    # Brass-specific vertical checks (Tuba lowest, Tuba-Trombone spacing, Horn buried, Tutti)
     total_active_beats = 0.0
     tutti_beats = 0.0
     full_harmony_beats = 0.0
@@ -581,7 +605,6 @@ def lint_midi(
     c4_midi = pitch.Pitch("C4").midi
     c3_midi = pitch.Pitch("C3").midi
     g4_midi = pitch.Pitch("G4").midi
-    last_tpt_cross_sig: tuple[int, int] | None = None
     trombones = [v for v in order if family[v] == "trombone"]
 
     for start, end, meta in slice_records:
@@ -622,26 +645,6 @@ def lint_midi(
                         f"Tight Tuba-Trombone interval ({tb_gap} st): {tba_p.nameWithOctave} / {tbn_p.nameWithOctave}",
                     )
                 )
-
-        # Brass quintet rule: Trumpet 2 should stay below Trumpet 1
-        if "Trumpet 1" in active and "Trumpet 2" in active:
-            t1_p, t2_p = active["Trumpet 1"], active["Trumpet 2"]
-            if t2_p.midi > t1_p.midi:
-                sig = (t2_p.midi, t1_p.midi)
-                if sig != last_tpt_cross_sig:
-                    issues.append(
-                        Issue(
-                            "WARN",
-                            "trumpet-crossing",
-                            loc,
-                            f"Trumpet 2 ({t2_p.nameWithOctave}) crossed above Trumpet 1 ({t1_p.nameWithOctave})",
-                        )
-                    )
-                last_tpt_cross_sig = sig
-            else:
-                last_tpt_cross_sig = None
-        else:
-            last_tpt_cross_sig = None
 
         # A horn crowded by the parts directly above and below it in the score
         for idx, hn in enumerate(order):
@@ -870,6 +873,7 @@ def lint_midi(
         "harmonic_fullness": harmonic_fullness,
         "note_counts": note_counts,
         "workload_balance": workload_balance,
+        "tuba_low_share": tuba_low_share,
         "rhythmic_independence": rhythmic_independence,
         "tune_known": tune_known,
         "tune_source": tune_source,
@@ -1032,6 +1036,8 @@ def main() -> int:
             print(f"  Player workload balance:     {stats['workload_balance']:.2f} ({nc_str})")
             indep = stats["rhythmic_independence"]
             print(f"  Rhythmic independence:       {f'{indep:.0%}' if indep is not None else 'n/a'} ({ind_str})")
+            if stats.get("tuba_low_share") is not None:
+                print(f"  Tuba below C2:               {stats['tuba_low_share']:.0%} of its playing time (information only)")
 
         if args.verbose and stats.get("melody_segments"):
             print("\nMelody handoffs:")
