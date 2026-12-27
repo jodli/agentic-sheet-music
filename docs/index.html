@@ -665,9 +665,9 @@ const UI = {
     badge_flex5: "Flex-5",
     badge_barbershop: "Barbershop",
     badge_shared: "Shared",
-    svg_no_2nd: "No 2nds below C4 (Error)",
-    svg_no_3rd: "No 3rds below F3 (Error)",
-    svg_no_4th: "Avoid tight 4th/tritone < C3 (Warn)",
+    svg_no_2nd: "No 2nds: minor 2nd < E3, major 2nd < Eb3",
+    svg_no_3rd: "No 3rds: minor 3rd < C3, major 3rd < Bb2",
+    svg_no_4th: "4th < Bb2, tritone < B2, 6ths/7ths < F2-G2, 5th < Bb1",
     svg_clear_zone: "Clear treble zone (close harmony works)",
     svg_stack_flex: "Flex-5 Brass Order",
     svg_stack_bhs: "Barbershop TTBB Order",
@@ -720,9 +720,9 @@ const UI = {
     badge_flex5: "Flex-5",
     badge_barbershop: "Barbershop",
     badge_shared: "Gemeinsam",
-    svg_no_2nd: "Keine Sekunden unter C4 (Fehler)",
-    svg_no_3rd: "Keine Terzen unter F3 (Fehler)",
-    svg_no_4th: "Enge Quarte/Tritonus < C3 meiden",
+    svg_no_2nd: "Keine Sekunden: kleine < E3, große < Es3",
+    svg_no_3rd: "Keine Terzen: kleine < C3, große < B2",
+    svg_no_4th: "Quarte < B2, Tritonus < H2, Sexten/Septimen < F2-G2, Quinte < B1",
     svg_clear_zone: "Klare Lage (enge Harmonik klingt sauber)",
     svg_stack_flex: "Flex-5 Reihenfolge",
     svg_stack_bhs: "Barbershop TTBB Reihenfolge",
@@ -838,17 +838,17 @@ const RULES = [
     id: "low-interval-limit", ensemble: "shared", severity: "ERROR",
     title: { en: "No muddy low intervals", de: "Keine matschigen tiefen Intervalle" },
     desc: {
-      en: "Blocks 2nds below Middle C (C4) and 3rds below F3. Low close intervals create acoustic beating and muddy tuning.",
-      de: "Verbietet Sekunden unter dem eingestrichenen C (C4) und Terzen unter F3. Enge Intervalle in der Tiefe klingen verwaschen."
+      en: "Standard low-interval table: each interval has a lowest note it may stand on (minor 2nd E3, major 2nd Eb3, minor 3rd C3, major 3rd Bb2, 4th Bb2, tritone B2, 5th Bb1, minor 6th G2, major 6th and 7ths F2). Error when held 1 beat or longer, warning when it passes quicker. Calibrated on Scharnagl's brass sextet The Story: nothing there falls below the table; it uses major 2nds down to F#3 as sus/add9 colours.",
+      de: "Standard-Tabelle der tiefsten Intervallgrenzen: kleine Sekunde E3, große Sekunde Es3, kleine Terz C3, große Terz B2, Quarte B2, Tritonus H2, Quinte B1, kleine Sexte G2, große Sexte und Septimen F2. Fehler ab 1 Schlag Dauer, sonst Warnung. Abgeglichen an Scharnagls Blechbläsersextett The Story."
     },
-    limit: { en: "2nd < C4, 3rd < F3", de: "Sekunde < C4, Terz < F3" }
+    limit: { en: "m2 < E3, M2 < Eb3, m3 < C3, M3 < Bb2, 4th < Bb2, 5th < Bb1, 6th/7th < F2-G2", de: "k2 < E3, g2 < Es3, k3 < C3, g3 < B2, Quarte < B2, Quinte < B1, Sexte/Septime < F2-G2" }
   },
   {
     id: "minor-second-clash", ensemble: "shared", severity: "ERROR",
     title: { en: "Minor-second clash", de: "Kleine Sekunde / Reibung" },
     desc: {
-      en: "Catches harsh semitone rubs between adjacent voices (hard error in Barbershop, warning in Flex-5 upper register).",
-      de: "Erkennt harte Halbtonreibungen zwischen benachbarten Stimmen (harter Fehler im Barbershop, Hinweis in hoher Flex-5-Lage)."
+      en: "Catches harsh semitone rubs between adjacent voices (hard error in Barbershop). Flex-5 warns only when the rub is rhythmically heavy: it starts on a heavy beat (beat 1; half-bar in 4/4, 6/8, 12/8) unless it is a resolved suspension, both notes are struck together, or it lasts longer than 1 beat. Passing rubs against a held note are fine (all 19 in Scharnagl's The Story are of this kind).",
+      de: "Erkennt harte Halbtonreibungen zwischen benachbarten Stimmen (harter Fehler im Barbershop). Flex-5 meldet nur rhythmisch schwere Reibungen: Beginn auf schwerer Zählzeit (1; Takthälfte in 4/4, 6/8, 12/8), außer bei aufgelöstem Vorhalt, gleichzeitiger Anschlag oder länger als 1 Schlag. Durchgangsreibungen gegen einen liegenden Ton sind in Ordnung."
     },
     limit: { en: "1 semitone apart", de: "1 Halbton Abstand" }
   },
@@ -1342,19 +1342,19 @@ function renderVoicingDiagrams() {
   document.getElementById("svg-low-intervals").innerHTML = `
     <svg viewBox="0 0 420 215" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;">
       <rect x="8" y="8" width="404" height="46" rx="8" fill="#dcfce7" stroke="#86efac"/>
-      <text x="22" y="29" font-size="12.5" font-weight="700" fill="#166534">C4 &amp; above</text>
+      <text x="22" y="29" font-size="12.5" font-weight="700" fill="#166534">E3 &amp; above</text>
       <text x="22" y="45" font-size="12" fill="#166534">${t("svg_clear_zone")}</text>
 
       <rect x="8" y="62" width="404" height="44" rx="8" fill="#fee2e2" stroke="#fca5a5"/>
-      <text x="22" y="82" font-size="12.5" font-weight="700" fill="#991b1b">F3 - B3</text>
+      <text x="22" y="82" font-size="12.5" font-weight="700" fill="#991b1b">C3 - Eb3</text>
       <text x="22" y="98" font-size="12" fill="#991b1b">${t("svg_no_2nd")}</text>
 
       <rect x="8" y="114" width="404" height="44" rx="8" fill="#fee2e2" stroke="#f87171"/>
-      <text x="22" y="134" font-size="12.5" font-weight="700" fill="#991b1b">C3 - E3</text>
+      <text x="22" y="134" font-size="12.5" font-weight="700" fill="#991b1b">Bb2 - B2</text>
       <text x="22" y="150" font-size="12" fill="#991b1b">${t("svg_no_3rd")}</text>
 
       <rect x="8" y="166" width="404" height="42" rx="8" fill="#fef3c7" stroke="#fcd34d"/>
-      <text x="22" y="185" font-size="12.5" font-weight="700" fill="#92400e">Below C3 (Tuba / Tbn)</text>
+      <text x="22" y="185" font-size="12.5" font-weight="700" fill="#92400e">Below Bb2 (Tuba / Tbn)</text>
       <text x="22" y="200" font-size="12" fill="#92400e">${t("svg_no_4th")}</text>
     </svg>
   `;
