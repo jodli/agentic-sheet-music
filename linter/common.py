@@ -160,6 +160,60 @@ def build_measure_map(score: object) -> list[MeasureSpan]:
     return measures
 
 
+# (segment start, segment end, bar length, [(offset in bar, accent name)]) per time-signature segment
+MeterSpan = tuple[float, float, float, list[tuple[float, str]]]
+
+
+def bar_accents(ts: object) -> list[tuple[float, str]]:
+    """Heavy beats of a bar by the standard conventions.
+
+    Beat 1 is always heavy. Medium heavy: the middle of the bar in four-beat metres
+    (4/4 beat 3, 12/8 the 7th eighth) and in two-beat compound metres (6/8 the 4th eighth).
+    Two- and three-beat simple metres (2/4, 2/2, 3/4, 3/8) and 9/8 have only beat 1."""
+    accents = [(0.0, "downbeat")]
+    beats = ts.beatCount
+    beat_len = float(ts.beatDuration.quarterLength)
+    compound = ts.beatDivisionCount == 3
+    if beats == 4 or (beats == 2 and compound):
+        accents.append((beat_len * beats / 2, "half-bar"))
+    return accents
+
+
+def build_meter_map(score: object) -> list[MeterSpan]:
+    """Time-signature segments with their heavy beats (see bar_accents); 4/4 if there is none."""
+    ts_list = sorted(
+        score.parts[0].flatten().getElementsByClass(meter.TimeSignature),
+        key=lambda ts: float(ts.offset),
+    )
+    total_len = float(score.highestTime) + 16.0
+    points: list[tuple[float, object]] = []
+    for ts in ts_list:
+        off = round(float(ts.offset), 4)
+        if points and abs(points[-1][0] - off) < 1e-3:
+            points[-1] = (off, ts)
+        else:
+            points.append((off, ts))
+    if not points or points[0][0] > 1e-3:
+        points.insert(0, (0.0, meter.TimeSignature("4/4")))
+    spans: list[MeterSpan] = []
+    for idx, (off, ts) in enumerate(points):
+        end = points[idx + 1][0] if idx + 1 < len(points) else total_len
+        spans.append((off, end, float(ts.barDuration.quarterLength), bar_accents(ts)))
+    return spans
+
+
+def metric_accent(t: float, meter_map: list[MeterSpan]) -> str | None:
+    """'downbeat' or 'half-bar' when t falls on a heavy beat, else None."""
+    for seg_start, seg_end, bar_len, accents in meter_map:
+        if seg_start - 1e-6 <= t < seg_end - 1e-6:
+            pos = (t - seg_start) % bar_len
+            for acc_off, name in accents:
+                if abs(pos - acc_off) < 1e-3 or abs(pos - acc_off - bar_len) < 1e-3:
+                    return name
+            return None
+    return None
+
+
 def format_loc(
     offset: float,
     measures: list[MeasureSpan] | None = None,
@@ -237,43 +291,125 @@ def is_sus_chord(pcs: set[int]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def check_low_interval_limits(slices: list[SliceRecord], measures: list[MeasureSpan]) -> list[Issue]:
-    issues: list[Issue] = []
-    c4_midi = pitch.Pitch("C4").midi
-    f3_midi = pitch.Pitch("F3").midi
-    for start, _end, meta in slices:
-        loc = format_loc(start, measures)
-        sorted_items = sorted(((v, m[2]) for v, m in meta.items()), key=lambda kv: kv[1].midi)
-        for (v_lo, p_lo), (v_hi, p_hi) in zip(sorted_items, sorted_items[1:]):
+# Standard low interval limits (concert pitch): the lowest note an interval may stand on
+# before it sounds muddy. Calibrated 2026-12-26 against Scharnagl's brass sextet "The Story":
+# nothing there falls below this table, while it does use major 2nds down to F#3-G#3
+# (sus/add9 colours) and no minor 2nd below C4.
+LOW_INTERVAL_LIMITS: dict[int, tuple[str, str]] = {
+    1: ("minor 2nd", "E3"),
+    2: ("major 2nd", "Eb3"),
+    3: ("minor 3rd", "C3"),
+    4: ("major 3rd", "Bb2"),
+    5: ("perfect 4th", "Bb2"),
+    6: ("tritone", "B2"),
+    7: ("perfect 5th", "Bb1"),
+    8: ("minor 6th", "G2"),
+    9: ("major 6th", "F2"),
+    10: ("minor 7th", "F2"),
+    11: ("major 7th", "F2"),
+}
+
+
+def check_low_interval_limits(
+    slices: list[SliceRecord],
+    measures: list[MeasureSpan],
+    held_beats: float = 1.0,
+    meter_map: list[MeterSpan] | None = None,
+    voice_events: dict[str, list[VoiceEvent]] | None = None,
+) -> list[Issue]:
+    """Neighbouring sounding parts closer than LOW_INTERVAL_LIMITS allows, and minor 2nds above it.
+
+    Low intervals: one finding per pair of notes, an ERROR when the two notes sound together
+    for held_beats or longer, a WARN when the clash passes quicker.
+
+    Minor 2nds above the table (minor-second-clash, WARN), one finding per pair of notes,
+    only when the clash is rhythmically heavy:
+      - it starts on a heavy beat (meter_map: downbeat or half-bar), unless it is a suspension
+        (the note held over the beat steps down afterwards; needs voice_events), or
+      - both notes are struck together, or
+      - it lasts longer than held_beats.
+    A line moving through a held note off the heavy beats is a passing clash and is not reported.
+    Calibrated 2026-12-26 on "The Story" (Scharnagl): all 19 of its minor 2nds are passing clashes."""
+    limits = {iv: (name, lo, pitch.Pitch(lo).midi) for iv, (name, lo) in LOW_INTERVAL_LIMITS.items()}
+    timed: list[tuple[float, Issue]] = []
+    # (lower part, its note onset, upper part, its note onset) -> [start, end, interval, v_lo, p_lo, v_hi, p_hi]
+    open_pairs: dict[tuple[str, float, str, float], list] = {}
+    found: list[list] = []
+    clash_pairs: dict[tuple[str, float, str, float], list] = {}
+    clashes: list[list] = []
+    for start, end, meta in slices:
+        sorted_items = sorted(meta.items(), key=lambda kv: kv[1][2].midi)
+        for (v_lo, m_lo), (v_hi, m_hi) in zip(sorted_items, sorted_items[1:]):
+            p_lo, p_hi = m_lo[2], m_hi[2]
             diff = p_hi.midi - p_lo.midi
-            if diff in {1, 2} and p_lo.midi < c4_midi:
-                issues.append(
-                    Issue(
-                        "ERROR",
-                        "low-interval-limit",
-                        loc,
-                        f"Muddy 2nd below C4: {v_lo} {p_lo.nameWithOctave} / {v_hi} {p_hi.nameWithOctave}",
-                    )
-                )
-            elif diff in {3, 4} and p_lo.midi < f3_midi:
-                issues.append(
-                    Issue(
-                        "ERROR",
-                        "low-interval-limit",
-                        loc,
-                        f"Muddy 3rd below F3: {v_lo} {p_lo.nameWithOctave} / {v_hi} {p_hi.nameWithOctave}",
-                    )
-                )
+            if diff in limits and p_lo.midi < limits[diff][2]:
+                pair = (v_lo, m_lo[0], v_hi, m_hi[0])
+                rec = open_pairs.get(pair)
+                if rec is not None and abs(rec[1] - start) <= 1e-3:
+                    rec[1] = end
+                else:
+                    rec = [start, end, diff, v_lo, p_lo, v_hi, p_hi]
+                    open_pairs[pair] = rec
+                    found.append(rec)
             elif diff == 1:
-                issues.append(
+                pair = (v_lo, m_lo[0], v_hi, m_hi[0])
+                rec = clash_pairs.get(pair)
+                if rec is not None and abs(rec[1] - start) <= 1e-3:
+                    rec[1] = end
+                else:
+                    rec = [start, end, v_lo, m_lo[0], p_lo, v_hi, m_hi[0], p_hi]
+                    clash_pairs[pair] = rec
+                    clashes.append(rec)
+
+    def steps_down_after(voice: str, onset: float) -> bool:
+        """The note of voice starting at onset is followed by a step down (a resolved suspension)."""
+        events = (voice_events or {}).get(voice, [])
+        for (s1, e1, _d1, p1, _v1), (s2, _e2, _d2, p2, _v2) in zip(events, events[1:]):
+            if abs(s1 - onset) <= 1e-3:
+                return s2 - e1 <= 0.5 and p1.midi - p2.midi in {1, 2}
+        return False
+
+    for start, end, v_lo, on_lo, p_lo, v_hi, on_hi, p_hi in clashes:
+        reasons = []
+        accent = metric_accent(start, meter_map) if meter_map else None
+        if accent:
+            held_over = [(v, on) for v, on in ((v_lo, on_lo), (v_hi, on_hi)) if on < start - 1e-3]
+            if not (held_over and all(steps_down_after(v, on) for v, on in held_over)):
+                reasons.append(f"on the {accent}")
+        if abs(on_lo - on_hi) <= 0.05:
+            reasons.append("struck together")
+        if end - start > held_beats + 1e-4:
+            reasons.append(f"held {end - start:g} beats")
+        if reasons:
+            timed.append(
+                (
+                    start,
                     Issue(
                         "WARN",
                         "minor-second-clash",
-                        loc,
-                        f"Minor 2nd clash: {v_lo} {p_lo.nameWithOctave} / {v_hi} {p_hi.nameWithOctave}",
-                    )
+                        format_loc(start, measures),
+                        f"Minor 2nd clash ({', '.join(reasons)}): "
+                        f"{v_lo} {p_lo.nameWithOctave} / {v_hi} {p_hi.nameWithOctave}",
+                    ),
                 )
-    return issues
+            )
+    for start, end, diff, v_lo, p_lo, v_hi, p_hi in found:
+        name, lo_name, _lo_midi = limits[diff]
+        held = end - start
+        timed.append(
+            (
+                start,
+                Issue(
+                    "ERROR" if held >= held_beats - 1e-4 else "WARN",
+                    "low-interval-limit",
+                    format_loc(start, measures),
+                    f"Muddy {name} below {lo_name} ({held:g} beats): "
+                    f"{v_lo} {p_lo.nameWithOctave} / {v_hi} {p_hi.nameWithOctave}",
+                ),
+            )
+        )
+    timed.sort(key=lambda item: item[0])
+    return [issue for _t, issue in timed]
 
 
 def check_parallel_5ths_8ves(

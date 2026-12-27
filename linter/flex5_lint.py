@@ -30,6 +30,7 @@ from common import (  # noqa: E402
     bar_at,
     build_key_map,
     build_measure_map,
+    build_meter_map,
     build_vertical_slices,
     check_chord_completeness,
     check_doubled_leading_tone,
@@ -424,7 +425,11 @@ def lint_midi(
                     )
 
     # Shared theory & voice-leading rules (from linter/common.py)
-    issues.extend(check_low_interval_limits(slice_records, measures))
+    issues.extend(
+        check_low_interval_limits(
+            slice_records, measures, meter_map=build_meter_map(score), voice_events=voice_events
+        )
+    )
     issues.extend(check_parallel_5ths_8ves(slice_records, order, measures))
     issues.extend(check_doubled_leading_tone(slice_records, key_map, measures, min_voices=3))
     issues.extend(check_tendency_resolution(voice_events, slice_records, key_map, "Tuba", measures, order))
